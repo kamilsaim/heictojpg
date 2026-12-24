@@ -16,32 +16,33 @@ tiklamak; kurulum ya da komut satiri bilgisi gerekmez.
    surumunu iceren `HEIC_Donustur_vX.Y.zip` paketini de kullanabilirsiniz).
 1. `HEIC_Donustur.exe` dosyasini icinde HEIC fotograflari olan klasore
    (veya bir ust klasore, alt klasorler de taranir) kopyalayin.
-2. Cift tiklayip calistirin.
+2. Cift tiklayip calistirin; normal bir Windows penceresi acilir.
    *(Ilk calistirmada Windows SmartScreen uyarisi cikarsa **Ek bilgi → Yine de calistir** secenegini tiklayin.)*
-3. Acilan menuden hangi islemleri yapmak istediginizi secin (numaralari
-   virgulle ayirarak yazin, orn. `1,3,4`; hicbir sey yazmadan Enter'a
-   basarsaniz tum islemler calisir).
-4. Secilen islemler icin sorulan sorulara `E` (evet) veya `H` (hayir) ile
-   cevap verin.
+3. Klasoru kontrol edin (**Klasor Sec** ile ya da pencereye surukleyip birakarak
+   degistirebilirsiniz) ve yapilacak islemleri isaretleyin.
+4. **Islemleri Baslat**'a basin. Program once hicbir dosyaya dokunmadan klasoru
+   inceler ve ne yapacagini listeler; onaylarsaniz baslar. **Durdur** ile
+   istediginiz an durdurabilirsiniz.
 
 > HEIC dosyalarini acabilmek icin Windows'ta **HEIF Image Extensions** ve
 > **HEVC Video Extensions** eklentileri kurulu olmalidir. Kurulu degilse
-> program bunlari Microsoft Store'dan kurmaniz icin otomatik olarak acar.
+> program pencerenin ustunde uyarir ve Microsoft Store sayfalarini acar.
 
 ## Ne yapar?
 
-Program basta bir menu gosterir; asagidaki islemlerden hangilerinin
-calisacagini secersiniz (secilmeyenler icin hicbir soru sorulmaz).
-Calistirildigi klasorde (alt klasorler dahil) sirasiyla:
+Yalnizca sectiginiz islemler, secilen klasorde (alt klasorler dahil) sirasiyla
+calisir:
 
 1. **HEIC -> JPEG donusturur** — bulunan tum `.heic` dosyalarini `.jpg`
    olarak kaydeder, orijinal EXIF yonlendirmesini korur. Cekim tarihi,
    konum (GPS) ve kamera bilgileri JPG'ye aktarilir; JPG'nin dosya tarihi de
    fotografin cekildigi tarihe ayarlanir (galeri uygulamalari dogru siralar).
    iPhone'un genis renk uzayi sRGB'ye cevrilir, renkler soluk cikmaz. Birden fazla
-   dosyayi ayni anda (paralel) donusturerek hizlandirir.
+   dosyayi ayni anda (paralel) donusturerek hizlandirir. JPEG kalitesi
+   secilebilir (%95 / %90 / %80).
 2. **Donusturulen HEIC dosyalarini siler** (isterseniz) — basariyla
-   donusturulen HEIC dosyalarini, onaylarsaniz siler.
+   donusturulen HEIC dosyalarini siler. JPG'si onceden var olan bir HEIC, ancak
+   o JPG'nin ayni fotografin tam ve saglam kopyasi oldugu dogrulanirsa silinir.
 3. **Eslesen Live Photo videolarini (.MOV) siler** (isterseniz) — silinen
    her HEIC ile ayni isimde bir `.mov` varsa, onu da silme secenegi sunar.
 4. **AAE dosyalarini siler** (isterseniz) — iOS'un duzenleme/efekt bilgisi
@@ -72,7 +73,7 @@ dosyasina kaydedilir.
 | `HEIC_Donustur.bat` | Script surumu icin cift tiklayip calistirilacak baslangic dosyasi. |
 | `HEIC_Donustur.ps1` | Asil islemi yapan PowerShell scripti. |
 | `PhotoDuplicateFinder.ps1` | Farkli cozunurlukteki ayni fotograflari tespit eden yardimci fonksiyonlar (`HEIC_Donustur.ps1` tarafindan kullanilir). |
-| `Launcher.cs` / `build.ps1` | Windows'un yerlesik `csc.exe` derleyicisiyle tek dosya `HEIC_Donustur.exe` ureten kaynak ve derleme scripti. |
+| `Launcher.cs` / `build.ps1` | Pencereli arayuz ve onu Windows'un yerlesik `csc.exe` derleyicisiyle tek dosya `HEIC_Donustur.exe` yapan derleme scripti. |
 
 ## Gereksinimler
 
@@ -84,5 +85,8 @@ dosyasina kaydedilir.
 
 - Hicbir dosya internete gonderilmez; tum islemler bilgisayarinizda,
   yerel olarak yapilir.
-- Silme ve tasima islemlerinin tumu opsiyoneldir; her adimda ayri ayri
-  onay istenir.
+- Silme ve tasima islemlerinin tumu opsiyoneldir ve baslamadan once onay istenir.
+- Silinen dosyalar **Geri Donusum Kutusu**'na gider. USB bellek ve ag
+  suruculerinde kutu olmadigi icin `Silinecek_Dosyalar` klasorune tasinir.
+- Script surumu (`HEIC_Donustur.bat`) ayni islemleri siyah ekranda, sorular
+  sorarak yapar.

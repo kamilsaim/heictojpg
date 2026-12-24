@@ -1,6 +1,30 @@
 ﻿param(
-    [string]$WorkDir
+    [string]$WorkDir,
+    [switch]$GuiMode,
+    [switch]$CheckCodecsOnly,
+    [switch]$DoConvert,
+    [switch]$DeleteHeic,
+    [switch]$DeletePairedMov,
+    [switch]$DeleteAae,
+    [switch]$MoveExactDuplicates,
+    [switch]$MoveLivePhotoMov,
+    [switch]$MoveOtherVideos,
+    [switch]$MoveResolutionDuplicates,
+    [switch]$PreviewOnly,
+    [ValidateRange(1, 100)][int]$JpegQuality = 90,
+    [string]$CancelFile
 )
+
+if ($GuiMode -or $CheckCodecsOnly) {
+    try { [Console]::OutputEncoding = [System.Text.Encoding]::UTF8 } catch { }
+}
+
+if ($CheckCodecsOnly) {
+    $heifOk = [bool](Get-AppxPackage -Name "*HEIFImageExtension*")
+    $hevcOk = [bool](Get-AppxPackage -Name "*HEVCVideoExtension*")
+    [Console]::WriteLine(("CODECS|{0}|{1}" -f ([int]$heifOk), ([int]$hevcOk)))
+    exit 0
+}
 
 $scriptDir = $PSScriptRoot
 if (-not $scriptDir) { $scriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path }
@@ -16,42 +40,72 @@ if ($WorkDir) {
 
 $logLines = New-Object System.Collections.Generic.List[string]
 function Write-Log([string]$msg, [ConsoleColor]$color = 'Gray') {
-    Write-Host $msg -ForegroundColor $color
+    if ($GuiMode) {
+        $safeMsg = if ($null -eq $msg) { "" } else { $msg -replace "`r?`n", " " }
+        [Console]::WriteLine(("LOG|{0}|{1}" -f $color.ToString(), $safeMsg))
+    } else {
+        Write-Host $msg -ForegroundColor $color
+    }
     $logLines.Add($msg)
 }
 
-$Version = "1.4"
+function Write-GuiProgress([int]$current, [int]$total, [string]$status) {
+    if ($GuiMode) {
+        $safeStatus = if ($null -eq $status) { "" } else { $status -replace "`r?`n", " " }
+        [Console]::WriteLine(("PROGRESS|{0}|{1}|{2}" -f $current, $total, $safeStatus))
+    }
+}
 
-Write-Host ""
-Write-Host "  __  __  ___ ____  ____   " -ForegroundColor Cyan
-Write-Host " |  \/  ||_ _/ ___||  _ \  " -ForegroundColor Cyan
-Write-Host " | |\/| | | | |    | |_) | " -ForegroundColor Cyan
-Write-Host " | |  | | | | |___ |  _ <  " -ForegroundColor Cyan
-Write-Host " |_|  |_||___\____||_| \_\ " -ForegroundColor Cyan
-Write-Host "      HEIC  ->  JPG        " -ForegroundColor DarkCyan
-Write-Host ""
-Write-Host "  _  __    _    __  __ ___ _     ____    _    ___ __  __ " -ForegroundColor DarkGray
-Write-Host " | |/ /   / \  |  \/  |_ _| |   / ___|  / \  |_ _|  \/  |" -ForegroundColor DarkGray
-Write-Host " | ' /   / _ \ | |\/| || || |   \___ \ / _ \  | || |\/| |" -ForegroundColor DarkGray
-Write-Host " | . \  / ___ \| |  | || || |___ ___) / ___ \ | || |  | |" -ForegroundColor DarkGray
-Write-Host " |_|\_\/_/   \_\_|  |_|___|_____|____/_/   \_\___|_|  |_|" -ForegroundColor DarkGray
-Write-Host ""
+# Arayuze sayisal sonuc bildirir (onizleme ve bitis ozeti bunlardan olusur).
+function Write-Sayi([string]$ad, [long]$deger) {
+    if ($GuiMode) { [Console]::WriteLine(("COUNT|{0}|{1}" -f $ad, $deger)) }
+}
+
+# Pencerede "Durdur"a basilinca arayuz bu dosyayi olusturur; islem yarida kesilmek yerine
+# eldeki dosyayi bitirip duzgunce durur ve ozeti yine kaydeder.
+function Test-Durdur { return [bool]($CancelFile -and (Test-Path -LiteralPath $CancelFile)) }
+
+$Version = "1.5"
+
+if (-not $GuiMode) {
+    Write-Host ""
+    Write-Host "  __  __  ___ ____  ____   " -ForegroundColor Cyan
+    Write-Host " |  \/  ||_ _/ ___||  _ \  " -ForegroundColor Cyan
+    Write-Host " | |\/| | | | |    | |_) | " -ForegroundColor Cyan
+    Write-Host " | |  | | | | |___ |  _ <  " -ForegroundColor Cyan
+    Write-Host " |_|  |_||___\____||_| \_\ " -ForegroundColor Cyan
+    Write-Host "      HEIC  ->  JPG        " -ForegroundColor DarkCyan
+    Write-Host ""
+    Write-Host "  _  __    _    __  __ ___ _     ____    _    ___ __  __ " -ForegroundColor DarkGray
+    Write-Host " | |/ /   / \  |  \/  |_ _| |   / ___|  / \  |_ _|  \/  |" -ForegroundColor DarkGray
+    Write-Host " | ' /   / _ \ | |\/| || || |   \___ \ / _ \  | || |\/| |" -ForegroundColor DarkGray
+    Write-Host " | . \  / ___ \| |  | || || |___ ___) / ___ \ | || |  | |" -ForegroundColor DarkGray
+    Write-Host " |_|\_\/_/   \_\_|  |_|___|_____|____/_/   \_\___|_|  |_|" -ForegroundColor DarkGray
+    Write-Host ""
+}
 
 Write-Log "=============================================" Cyan
 Write-Log " HEIC -> JPEG Donusturucu  v$Version" Cyan
 Write-Log " Klasor: $root" Cyan
 Write-Log "=============================================" Cyan
-Write-Log ""
-Write-Log "Hakkinda: Bu arac HEIC fotograflari JPEG'e cevirir; ciftlenen" DarkGray
-Write-Log "resimleri, AAE dosyalarini ve video/Live Photo dosyalarini" DarkGray
-Write-Log "duzenlemenize yardimci olur. Her adim icin ayri onay istenir." DarkGray
-Write-Log ""
+if (-not $GuiMode) {
+    Write-Log ""
+    Write-Log "Hakkinda: Bu arac HEIC fotograflari JPEG'e cevirir; ciftlenen" DarkGray
+    Write-Log "resimleri, AAE dosyalarini ve video/Live Photo dosyalarini" DarkGray
+    Write-Log "duzenlemenize yardimci olur. Her adim icin ayri onay istenir." DarkGray
+    Write-Log ""
+}
 
-# --- HEIF/HEVC codec kontrolu ---
-$heifOk = [bool](Get-AppxPackage -Name "*HEIFImageExtension*")
-$hevcOk = [bool](Get-AppxPackage -Name "*HEVCVideoExtension*")
+# --- HEIF/HEVC codec kontrolu (yalnizca donusturme icin gerekli) ---
+function Assert-Codec {
+    $heifOk = [bool](Get-AppxPackage -Name "*HEIFImageExtension*")
+    $hevcOk = [bool](Get-AppxPackage -Name "*HEVCVideoExtension*")
+    if ($heifOk -and $hevcOk) { return }
 
-if (-not ($heifOk -and $hevcOk)) {
+    if ($GuiMode) {
+        Write-Log "HATA: HEIF/HEVC Windows eklentileri kurulu degil. Once Microsoft Store'dan kurun." Red
+        exit 2
+    }
     Write-Host "Bu bilgisayarda HEIC fotograflari acmak icin gereken Windows eklentileri kurulu degil." -ForegroundColor Yellow
     Write-Host "Microsoft Store acilacak, asagidaki eklentileri kurup bu programi tekrar calistirin:" -ForegroundColor Yellow
     Write-Host "  1) HEIF Image Extensions" -ForegroundColor Yellow
@@ -112,13 +166,24 @@ function Ask-Menu {
 $devamEt = $true
 while ($devamEt) {
 
-$secilenler = Ask-Menu
-$yapDonustur      = $secilenler -contains 1
-$yapAaeSil        = $secilenler -contains 2
-$yapCiftTasi      = $secilenler -contains 3
-$yapLivePhotoTasi = $secilenler -contains 4
-$yapVideoTasi     = $secilenler -contains 5
-$yapCozunurlukTasi = $secilenler -contains 6
+if ($GuiMode) {
+    $yapDonustur       = [bool]$DoConvert
+    $yapAaeSil         = [bool]$DeleteAae
+    $yapCiftTasi       = [bool]$MoveExactDuplicates
+    $yapLivePhotoTasi  = [bool]$MoveLivePhotoMov
+    $yapVideoTasi      = [bool]$MoveOtherVideos
+    $yapCozunurlukTasi = [bool]$MoveResolutionDuplicates
+} else {
+    $secilenler = Ask-Menu
+    $yapDonustur      = $secilenler -contains 1
+    $yapAaeSil        = $secilenler -contains 2
+    $yapCiftTasi      = $secilenler -contains 3
+    $yapLivePhotoTasi = $secilenler -contains 4
+    $yapVideoTasi     = $secilenler -contains 5
+    $yapCozunurlukTasi = $secilenler -contains 6
+}
+
+if ($yapDonustur -and -not $PreviewOnly) { Assert-Codec }
 
 # --- WinRT (Windows Imaging) API hazirligi ---
 Add-Type -AssemblyName System.Runtime.WindowsRuntime
@@ -131,7 +196,11 @@ $null = [Windows.Storage.Streams.IRandomAccessStream,Windows.Storage.Streams,Con
 # Bu script blogu paralel donusturme icin her runspace'de ayri ayri calistirilir,
 # bu yuzden WinRT hazirligi ve yardimci fonksiyonlar kendi icinde tekrar tanimlanir.
 $ConvertScriptBlock = {
-    param($srcPath, $destPath)
+    param($srcPath, $destPath, $mod, $kalite, $durdurDosyasi)
+
+    if ($durdurDosyasi -and (Test-Path -LiteralPath $durdurDosyasi)) {
+        return [PSCustomObject]@{ Success = $false; Stopped = $true; Error = "Durduruldu"; DateCopied = $false }
+    }
 
     Add-Type -AssemblyName System.Runtime.WindowsRuntime
     $null = [Windows.Storage.StorageFile,Windows.Storage,ContentType=WindowsRuntime]
@@ -141,6 +210,7 @@ $ConvertScriptBlock = {
     $null = [Windows.Storage.Streams.IRandomAccessStream,Windows.Storage.Streams,ContentType=WindowsRuntime]
     $null = [Windows.Graphics.Imaging.BitmapPropertySet,Windows.Graphics.Imaging,ContentType=WindowsRuntime]
     $null = [Windows.Graphics.Imaging.BitmapTypedValue,Windows.Graphics.Imaging,ContentType=WindowsRuntime]
+    $null = [Windows.Foundation.PropertyType,Windows.Foundation,ContentType=WindowsRuntime]
 
     function Await($WinRtTask, $ResultType) {
         $asTaskGeneric = ([System.WindowsRuntimeSystemExtensions].GetMethods() | Where-Object { $_.Name -eq 'AsTask' -and $_.GetParameters().Count -eq 1 -and $_.GetParameters()[0].ParameterType.Name -eq 'IAsyncOperation`1' })[0]
@@ -155,9 +225,80 @@ $ConvertScriptBlock = {
         $netTask.Wait(-1) | Out-Null
     }
 
+    # Yarim kalmis JPG'leri yakalar: saglam bir JPG'nin sonunda FF D9 (bitis isareti) bulunur.
+    # Bazi telefonlar isaretten sonra ek veri yazdigi icin son 64 KB'a bakilir.
+    function Test-JpgSonu([string]$yol) {
+        $fs = [System.IO.File]::Open($yol, 'Open', 'Read', 'ReadWrite')
+        try {
+            $n = [int][Math]::Min(65536, $fs.Length)
+            if ($n -lt 4) { return $false }
+            [void]$fs.Seek(-$n, 'End')
+            $tampon = New-Object byte[] $n
+            $okunan = 0
+            while ($okunan -lt $n) {
+                $k = $fs.Read($tampon, $okunan, $n - $okunan)
+                if ($k -le 0) { break }
+                $okunan += $k
+            }
+            return [BitConverter]::ToString($tampon, 0, $okunan).Contains('FF-D9')
+        } finally { $fs.Dispose() }
+    }
+
+    # Karsilastirma icin 32x32'lik kucuk kopya, gercek boyut ve cekim tarihini okur.
+    function Get-GorselOzet([string]$yol) {
+        $akis = $null
+        try {
+            $dosya = Await ([Windows.Storage.StorageFile]::GetFileFromPathAsync($yol)) ([Windows.Storage.StorageFile])
+            $akis  = Await ($dosya.OpenAsync([Windows.Storage.FileAccessMode]::Read)) ([Windows.Storage.Streams.IRandomAccessStream])
+            $dec   = Await ([Windows.Graphics.Imaging.BitmapDecoder]::CreateAsync($akis)) ([Windows.Graphics.Imaging.BitmapDecoder])
+            $tr = New-Object Windows.Graphics.Imaging.BitmapTransform
+            $tr.ScaledWidth = 32
+            $tr.ScaledHeight = 32
+            $tr.InterpolationMode = [Windows.Graphics.Imaging.BitmapInterpolationMode]::Fant
+            $px = Await ($dec.GetPixelDataAsync(
+                    [Windows.Graphics.Imaging.BitmapPixelFormat]::Bgra8,
+                    [Windows.Graphics.Imaging.BitmapAlphaMode]::Ignore,
+                    $tr,
+                    [Windows.Graphics.Imaging.ExifOrientationMode]::RespectExifOrientation,
+                    [Windows.Graphics.Imaging.ColorManagementMode]::ColorManageToSRgb
+                )) ([Windows.Graphics.Imaging.PixelDataProvider])
+            $tarih = $null
+            try {
+                $istek = New-Object System.Collections.Generic.List[string]
+                $istek.Add("System.Photo.DateTaken")
+                $bulunan = Await ($dec.BitmapProperties.GetPropertiesAsync($istek)) ([Windows.Graphics.Imaging.BitmapPropertySet])
+                foreach ($kv in $bulunan) { $tarih = [DateTimeOffset]$kv.Value.Value }
+            } catch { }
+            [PSCustomObject]@{ W = [int]$dec.OrientedPixelWidth; H = [int]$dec.OrientedPixelHeight; Px = $px.DetachPixelData(); Tarih = $tarih }
+        } finally { if ($akis) { $akis.Dispose() } }
+    }
+
+    # HEIC silinmeden once: yanindaki ayni adli JPG gercekten bu fotografin tam ve saglam kopyasi mi?
+    # Degilse nedenini, uygunsa $null dondurur. Emin olunamayan her durumda HEIC korunur.
+    function Get-EslesmemeNedeni([string]$heic, [string]$jpg) {
+        if (-not (Test-JpgSonu $jpg)) { return "JPG yarim kalmis veya bozuk" }
+        $a = Get-GorselOzet $heic
+        $b = Get-GorselOzet $jpg
+        if ($b.W -lt $a.W -or $b.H -lt $a.H) { return "JPG daha dusuk cozunurluklu" }
+        if ($a.Tarih -and -not $b.Tarih) { return "JPG'de cekim tarihi yok" }
+        if ($a.Tarih -and [Math]::Abs(($a.Tarih - $b.Tarih).TotalSeconds) -gt 2) { return "cekim tarihleri farkli" }
+        $toplamFark = 0.0
+        $cokFarkli = 0
+        for ($i = 0; $i -lt $a.Px.Length; $i += 4) {
+            $fark = [Math]::Abs(0.114 * ($a.Px[$i] - $b.Px[$i]) + 0.587 * ($a.Px[$i + 1] - $b.Px[$i + 1]) + 0.299 * ($a.Px[$i + 2] - $b.Px[$i + 2]))
+            $toplamFark += $fark
+            if ($fark -gt 40) { $cokFarkli++ }
+        }
+        if (($toplamFark / 1024) -gt 10 -or $cokFarkli -gt 10) { return "goruntu farkli" }
+        return $null
+    }
+
     function Convert-HeicToJpg([string]$srcPath, [string]$destPath) {
         $destDir  = Split-Path -Parent $destPath
-        $destName = Split-Path -Leaf $destPath
+        # Once gecici ada yazilir, ancak saglam oldugu gorulunce asil adini alir. Boylece islem
+        # yarida kesilse bile ortada "donusturulmus" gibi gorunen bozuk bir JPG kalmaz.
+        $destName = "HEIC_" + [Guid]::NewGuid().ToString("N") + ".heictmp"
+        $geciciYol = Join-Path $destDir $destName
         $srcStream  = $null
         $destStream = $null
         $tamamlandi = $false
@@ -218,7 +359,10 @@ $ConvertScriptBlock = {
             $destFile   = Await ($destFolder.CreateFileAsync($destName, [Windows.Storage.CreationCollisionOption]::ReplaceExisting)) ([Windows.Storage.StorageFile])
             $destStream = Await ($destFile.OpenAsync([Windows.Storage.FileAccessMode]::ReadWrite)) ([Windows.Storage.Streams.IRandomAccessStream])
 
-            $encoder = Await ([Windows.Graphics.Imaging.BitmapEncoder]::CreateAsync([Windows.Graphics.Imaging.BitmapEncoder]::JpegEncoderId, $destStream)) ([Windows.Graphics.Imaging.BitmapEncoder])
+            $kodlamaAyari = New-Object 'System.Collections.Generic.List[System.Collections.Generic.KeyValuePair[string,Windows.Graphics.Imaging.BitmapTypedValue]]'
+            $kaliteDegeri = New-Object Windows.Graphics.Imaging.BitmapTypedValue ([single]($kalite / 100.0)), ([Windows.Foundation.PropertyType]::Single)
+            $kodlamaAyari.Add((New-Object 'System.Collections.Generic.KeyValuePair[string,Windows.Graphics.Imaging.BitmapTypedValue]' "ImageQuality", $kaliteDegeri))
+            $encoder = Await ([Windows.Graphics.Imaging.BitmapEncoder]::CreateAsync([Windows.Graphics.Imaging.BitmapEncoder]::JpegEncoderId, $destStream, $kodlamaAyari)) ([Windows.Graphics.Imaging.BitmapEncoder])
             $bytes = $pixelData.DetachPixelData()
             $encoder.SetPixelData($decoder.BitmapPixelFormat, $decoder.BitmapAlphaMode, [uint32]$decoder.OrientedPixelWidth, [uint32]$decoder.OrientedPixelHeight, $decoder.DpiX, $decoder.DpiY, $bytes)
 
@@ -234,37 +378,162 @@ $ConvertScriptBlock = {
                 }
             }
             AwaitAction ($encoder.FlushAsync())
+            $beklenenW = $decoder.OrientedPixelWidth
+            $beklenenH = $decoder.OrientedPixelHeight
+            $destStream.Dispose()
+            $destStream = $null
+
+            $ozet = Get-GorselOzet $geciciYol
+            if ($ozet.W -ne $beklenenW -or $ozet.H -ne $beklenenH -or -not (Test-JpgSonu $geciciYol)) {
+                throw "Yazilan JPG dogrulanamadi"
+            }
+
+            # Dosya tarihini fotografin cekildigi ana ayarla (yoksa HEIC'in kendi tarihini kopyala),
+            # boylece galeri uygulamalari fotografi dogru tarihe siralar.
+            $kaynak = Get-Item -LiteralPath $srcPath
+            $dosyaTarihi = if ($cekimTarihi) { $cekimTarihi } else { $kaynak.LastWriteTime }
+            $hedef = Get-Item -LiteralPath $geciciYol
+            $hedef.CreationTime  = $dosyaTarihi
+            $hedef.LastWriteTime = $dosyaTarihi
+
+            # Bos (0 bayt) kalinti varsa kaldir; File.Move dolu bir dosyanin ustune asla yazmaz.
+            if ((Test-Path -LiteralPath $destPath) -and (Get-Item -LiteralPath $destPath).Length -eq 0) {
+                [System.IO.File]::Delete($destPath)
+            }
+            [System.IO.File]::Move($geciciYol, $destPath)
             $tamamlandi = $true
         }
         finally {
             if ($destStream) { $destStream.Dispose() }
             if ($srcStream)  { $srcStream.Dispose() }
-            if (-not $tamamlandi -and (Test-Path -LiteralPath $destPath)) {
-                Remove-Item -LiteralPath $destPath -Force -ErrorAction SilentlyContinue
+            if (-not $tamamlandi -and (Test-Path -LiteralPath $geciciYol)) {
+                Remove-Item -LiteralPath $geciciYol -Force -ErrorAction SilentlyContinue
             }
         }
-
-        # Dosya tarihini de fotografin cekildigi ana ayarla (yoksa HEIC'in kendi tarihini kopyala),
-        # boylece galeri uygulamalari fotografi dogru tarihe siralar.
-        $kaynak = Get-Item -LiteralPath $srcPath
-        $dosyaTarihi = if ($cekimTarihi) { $cekimTarihi } else { $kaynak.LastWriteTime }
-        $hedef = Get-Item -LiteralPath $destPath
-        $hedef.CreationTime  = $dosyaTarihi
-        $hedef.LastWriteTime = $dosyaTarihi
 
         return [bool]$cekimTarihi
     }
 
     try {
+        if ($mod -eq 'dogrula') {
+            $neden = Get-EslesmemeNedeni $srcPath $destPath
+            return [PSCustomObject]@{ Success = (-not $neden); Stopped = $false; Error = $neden; DateCopied = $false }
+        }
         $tarihKopyalandi = Convert-HeicToJpg -srcPath $srcPath -destPath $destPath
-        [PSCustomObject]@{ Success = $true; Src = $srcPath; Dest = $destPath; Error = $null; DateCopied = $tarihKopyalandi }
+        [PSCustomObject]@{ Success = $true; Stopped = $false; Error = $null; DateCopied = $tarihKopyalandi }
     }
     catch {
-        [PSCustomObject]@{ Success = $false; Src = $srcPath; Dest = $destPath; Error = $_.Exception.Message; DateCopied = $false }
+        [PSCustomObject]@{ Success = $false; Stopped = $false; Error = $_.Exception.GetBaseException().Message; DateCopied = $false }
+    }
+}
+
+# $liste ({File, Dest}) icin $ConvertScriptBlock'u paralel calistirir; her sonucta $geriCagri
+# (sira, toplam, oge, sonuc) cagrilir.
+function Invoke-Paralel($liste, [string]$mod, [string]$durum, [scriptblock]$geriCagri) {
+    $maxThrottle = [Math]::Max(1, [Math]::Min(4, [Environment]::ProcessorCount))
+    $pool = [runspacefactory]::CreateRunspacePool(1, $maxThrottle)
+    # MTA olmali: STA'da WinRT meta veri cagrilari (GetPropertiesAsync/SetPropertiesAsync)
+    # .Wait() ile beklenirken kilitlenip donusturme sonsuza kadar takiliyor.
+    $pool.ApartmentState = 'MTA'
+    $pool.Open()
+    try {
+        $jobs = New-Object System.Collections.Generic.List[object]
+        foreach ($item in $liste) {
+            $ps = [powershell]::Create()
+            $ps.RunspacePool = $pool
+            [void]$ps.AddScript($ConvertScriptBlock).AddArgument($item.File.FullName).AddArgument($item.Dest).AddArgument($mod).AddArgument($JpegQuality).AddArgument($CancelFile)
+            $jobs.Add([PSCustomObject]@{ Pipe = $ps; Handle = $ps.BeginInvoke(); Item = $item })
+        }
+        Write-GuiProgress 0 $jobs.Count $durum
+        $i = 0
+        foreach ($job in $jobs) {
+            $i++
+            try {
+                $sonuc = $job.Pipe.EndInvoke($job.Handle) | Select-Object -Last 1
+                if (-not $sonuc) {
+                    $mesaj = ($job.Pipe.Streams.Error | ForEach-Object { $_.ToString() }) -join "; "
+                    if (-not $mesaj) { $mesaj = "Bilinmeyen hata" }
+                    $sonuc = [PSCustomObject]@{ Success = $false; Stopped = $false; Error = $mesaj; DateCopied = $false }
+                }
+            }
+            catch {
+                $sonuc = [PSCustomObject]@{ Success = $false; Stopped = $false; Error = $_.Exception.Message; DateCopied = $false }
+            }
+            finally { $job.Pipe.Dispose() }
+            if ($sonuc.Stopped) { continue }
+            & $geriCagri $i $jobs.Count $job.Item $sonuc
+            Write-GuiProgress $i $jobs.Count "$durum $i / $($jobs.Count)  $($job.Item.File.Name)"
+        }
+    }
+    finally {
+        $pool.Close()
+        $pool.Dispose()
+    }
+}
+
+# --- Silme: dosyalar kalici silinmez, Geri Donusum Kutusu'na gonderilir ---
+# Pack: SHFILEOPSTRUCT 32 bit Windows'ta 1, 64 bit'te 8 hizalidir.
+$pack = if ([IntPtr]::Size -eq 8) { 8 } else { 1 }
+if (-not ('HeicDonustur.GeriDonusum' -as [type])) {
+    Add-Type -TypeDefinition @"
+using System;
+using System.Runtime.InteropServices;
+namespace HeicDonustur {
+    public static class GeriDonusum {
+        [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode, Pack = $pack)]
+        struct SHFILEOPSTRUCT {
+            public IntPtr hwnd; public uint wFunc; public string pFrom; public string pTo; public ushort fFlags;
+            [MarshalAs(UnmanagedType.Bool)] public bool fAnyOperationsAborted;
+            public IntPtr hNameMappings; public string lpszProgressTitle;
+        }
+        [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
+        static extern int SHFileOperation(ref SHFILEOPSTRUCT op);
+        public static bool Gonder(string yol) {
+            SHFILEOPSTRUCT op = new SHFILEOPSTRUCT();
+            op.wFunc = 3;                                  // FO_DELETE
+            op.pFrom = yol + "\0\0";
+            op.fFlags = 0x0040 | 0x0010 | 0x0004 | 0x0400; // ALLOWUNDO, NOCONFIRMATION, SILENT, NOERRORUI
+            return SHFileOperation(ref op) == 0 && !op.fAnyOperationsAborted;
+        }
+    }
+}
+"@
+}
+
+# Ag surucusu ve USB bellekte (veya kutu kapatilmissa) Windows dosyayi sormadan KALICI siler.
+# O durumda dosyalar bunun yerine $binFolder klasorune tasinir.
+function Test-GeriDonusumVar {
+    try {
+        if ((New-Object System.IO.DriveInfo ([System.IO.Path]::GetPathRoot($root))).DriveType -ne 'Fixed') { return $false }
+    } catch { return $false }
+    $anahtar = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\BitBucket'
+    $ayarlar = @(Get-ItemProperty -Path $anahtar, "$anahtar\Volume\*" -ErrorAction SilentlyContinue)
+    foreach ($a in $ayarlar) { if ($a.NukeOnDelete -eq 1) { return $false } }
+    return $true
+}
+
+# Dosyalari guvenli sekilde siler; gercekten silinebilenleri dondurur.
+function Remove-Guvenli($dosyalar) {
+    foreach ($f in $dosyalar) {
+        if (Test-Durdur) { break }
+        $boyut = $f.Length
+        $ok = $false
+        if ($PreviewOnly) {
+            [void]$islenmis.Add($f.FullName)
+            $ok = $true
+        } elseif ($kutuVar) {
+            $ok = [HeicDonustur.GeriDonusum]::Gonder($f.FullName) -and -not (Test-Path -LiteralPath $f.FullName)
+            if (-not $ok) { Write-Log "HATA (silinemedi): $($f.Name)" Red }
+        } else {
+            if (-not (Test-Path -LiteralPath $binFolder)) { New-Item -ItemType Directory -Path $binFolder | Out-Null }
+            $ok = Move-ToFolder -f $f -folder $binFolder
+        }
+        if ($ok) { $sayim.binbytes += $boyut; $f } else { $sayim.delfailed++ }
     }
 }
 
 function Move-ToFolder([System.IO.FileInfo]$f, [string]$folder) {
+    if ($PreviewOnly) { [void]$islenmis.Add($f.FullName); return $true }
     $hedefAd = $f.Name
     $hedefYol = Join-Path $folder $hedefAd
     $sayac = 1
@@ -309,7 +578,7 @@ function Test-LivePhotoMov([System.IO.FileInfo]$movFile) {
     $imgUzantilari = @(".jpg", ".jpeg", ".png", ".heic")
     foreach ($ext in $imgUzantilari) {
         $imgPath = [System.IO.Path]::ChangeExtension($movFile.FullName, $ext)
-        if (Test-Path -LiteralPath $imgPath) { return $true }
+        if ((Test-Path -LiteralPath $imgPath) -and -not $islenmis.Contains($imgPath)) { return $true }
     }
     return $false
 }
@@ -327,7 +596,8 @@ function Get-FilesByExtension([string[]]$Extensions, [string[]]$ExcludeFolders =
     Get-ChildItem -LiteralPath $root -Recurse -File -ErrorAction SilentlyContinue | Where-Object {
         $dosya = $_
         if ($uzantilar -notcontains $dosya.Extension.ToLowerInvariant()) { return $false }
-        foreach ($klasor in $ExcludeFolders) {
+        if ($islenmis.Contains($dosya.FullName)) { return $false }
+        foreach ($klasor in (@($ExcludeFolders) + $binFolder)) {
             if ($dosya.FullName.StartsWith($klasor + '\', [StringComparison]::OrdinalIgnoreCase)) { return $false }
         }
         return $true
@@ -338,15 +608,29 @@ $duplicatesFolder    = Join-Path $root "Ciftlenen_Resimler"
 $livePhotoFolder     = Join-Path $root "LivePhoto_Videolari"
 $videosFolder        = Join-Path $root "Videolar"
 $resolutionDupFolder = Join-Path $root "Dusuk_Cozunurluklu_Kopyalar"
+$binFolder           = Join-Path $root "Silinecek_Dosyalar"
+
+$kutuVar = Test-GeriDonusumVar
+$silmeYeri = if ($kutuVar) { "Geri Donusum Kutusu'na gonderildi" } else { "'Silinecek_Dosyalar' klasorune tasindi" }
+# Onizlemede hicbir dosyaya dokunulmaz; "tasinmis/silinmis sayilan" dosyalar burada tutulur ki
+# sonraki adimlar onlari yeniden saymasin.
+$islenmis = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
+$sayim = @{ convert = 0; existing = 0; failed = 0; kept = 0; delheic = 0; delmov = 0; delaae = 0; delfailed = 0
+            dupes = 0; live = 0; videos = 0; resdup = 0; rescandidates = 0; binbytes = [long]0 }
 
 $silAae = $false
 if ($yapAaeSil) {
-    $silAae = Ask-YesNo "AAE dosyalari (duzenleme/efekt bilgisi) silinsin mi?"
+    $silAae = if ($GuiMode) { $true } else { Ask-YesNo "AAE dosyalari (duzenleme/efekt bilgisi) silinsin mi? (geri alinabilir)" }
 }
 
 if ($yapDonustur) {
     Write-Log ""
     Write-Log "HEIC dosyalari araniyor (alt klasorler dahil)..." Cyan
+    # Onceki calistirma zorla kapatildiysa kalan gecici dosyalar (bu programin kendi adlandirmasi)
+    if (-not $PreviewOnly) {
+        Get-FilesByExtension @(".heictmp") | Where-Object { $_.Name -match '^HEIC_[0-9a-f]{32}\.heictmp$' } |
+            Remove-Item -Force -ErrorAction SilentlyContinue
+    }
     $heicFiles = @(Get-FilesByExtension @(".heic") @($duplicatesFolder, $resolutionDupFolder))
     $toplam = $heicFiles.Count
     Write-Log "$toplam adet HEIC dosyasi bulundu."
@@ -356,132 +640,114 @@ if ($yapDonustur) {
         Write-Log "Donusturulecek HEIC dosyasi yok." Yellow
     } else {
         $donusturulecekler = New-Object System.Collections.Generic.List[object]
-        $atlanmisAmaVar = New-Object System.Collections.Generic.List[System.IO.FileInfo]
+        $atlanmisAmaVar = New-Object System.Collections.Generic.List[object]
         foreach ($f in $heicFiles) {
             $hedef = [System.IO.Path]::ChangeExtension($f.FullName, ".jpg")
             if ((Test-Path -LiteralPath $hedef) -and (Get-Item -LiteralPath $hedef).Length -gt 0) {
                 Write-Log "Atlandi (zaten var): $($f.Name)" DarkYellow
-                $atlanmisAmaVar.Add($f)
+                $atlanmisAmaVar.Add([PSCustomObject]@{ File = $f; Dest = $hedef })
             } else {
                 $donusturulecekler.Add([PSCustomObject]@{ File = $f; Dest = $hedef })
             }
         }
 
         $basarili = New-Object System.Collections.Generic.List[System.IO.FileInfo]
-        $hatali   = 0
-        $tarihsiz = 0
+        $durumu = @{ tarihsiz = 0 }
+        $sayim.existing = $atlanmisAmaVar.Count
 
-        if ($donusturulecekler.Count -gt 0) {
-            $maxThrottle = [Math]::Max(1, [Math]::Min(4, [Environment]::ProcessorCount))
-            Write-Log "$($donusturulecekler.Count) dosya donusturulecek. Es zamanli islem sayisi: $maxThrottle" Cyan
+        if ($PreviewOnly) {
+            $sayim.convert = $donusturulecekler.Count
+            if ($DeleteHeic) {
+                $sayim.delheic = $toplam
+                if ($DeletePairedMov) {
+                    $sayim.delmov = @(Remove-Guvenli @($heicFiles | ForEach-Object { Get-PairedMov $_ } | Where-Object { $_ })).Count
+                }
+            }
+        } else {
+            if ($donusturulecekler.Count -gt 0) {
+                Write-Log "$($donusturulecekler.Count) dosya donusturulecek (JPEG kalitesi: %$JpegQuality)." Cyan
+                Invoke-Paralel $donusturulecekler 'donustur' "Donusturuluyor:" {
+                    param($i, $n, $oge, $sonuc)
+                    if ($sonuc.Success) {
+                        Write-Log "[$i/$n] OK: $($oge.File.Name) -> $(Split-Path -Leaf $oge.Dest)" Green
+                        $basarili.Add($oge.File)
+                        if (-not $sonuc.DateCopied) { $durumu.tarihsiz++ }
+                    } else {
+                        $sayim.failed++
+                        Write-Log "[$i/$n] HATA: $($oge.File.Name) - $($sonuc.Error)" Red
+                    }
+                }
+            }
+            $sayim.convert = $basarili.Count
 
-            $pool = [runspacefactory]::CreateRunspacePool(1, $maxThrottle)
-            # MTA olmali: STA'da WinRT meta veri cagrilari (GetPropertiesAsync/SetPropertiesAsync)
-            # .Wait() ile beklenirken kilitlenip donusturme sonsuza kadar takiliyor.
-            $pool.ApartmentState = 'MTA'
-            $pool.Open()
-
-            $jobs = New-Object System.Collections.Generic.List[object]
-            foreach ($item in $donusturulecekler) {
-                $ps = [powershell]::Create()
-                $ps.RunspacePool = $pool
-                [void]$ps.AddScript($ConvertScriptBlock).AddArgument($item.File.FullName).AddArgument($item.Dest)
-                $jobs.Add([PSCustomObject]@{ Pipe = $ps; Handle = $ps.BeginInvoke(); File = $item.File; Dest = $item.Dest })
+            Write-Log ""
+            Write-Log "Donusturme tamamlandi. Basarili: $($basarili.Count)  Hatali: $($sayim.failed)" Cyan
+            if ($durumu.tarihsiz -gt 0) {
+                Write-Log "Not: $($durumu.tarihsiz) dosyada cekim tarihi bilgisi bulunamadi; bu JPG'lerin dosya tarihi HEIC dosyasinin tarihinden alindi." Yellow
+            }
+            if ($sayim.failed -gt 0) {
+                Write-Log "Not: Hatali dosyalar icin Windows'ta 'HEIF Image Extensions' ve 'HEVC Video Extensions' uygulamalarinin (Microsoft Store) kurulu oldugundan emin olun." Yellow
             }
 
-            $i = 0
-            foreach ($job in $jobs) {
-                $i++
-                try {
-                    $result = $job.Pipe.EndInvoke($job.Handle)
-                    if ($result -and $result.Success) {
-                        Write-Log "[$i/$($jobs.Count)] OK: $($job.File.Name) -> $(Split-Path -Leaf $job.Dest)" Green
-                        $basarili.Add($job.File)
-                        if (-not $result.DateCopied) { $tarihsiz++ }
-                    } else {
-                        $hatali++
-                        $hataMesaji = if ($result -and $result.Error) {
-                            $result.Error
-                        } elseif ($job.Pipe.Streams.Error.Count -gt 0) {
-                            ($job.Pipe.Streams.Error | ForEach-Object { $_.ToString() }) -join "; "
+            # JPG'si onceden var olan HEIC'ler ancak JPG'nin ayni fotograf oldugu dogrulanirsa silinebilir.
+            $dogrulanan = New-Object System.Collections.Generic.List[System.IO.FileInfo]
+            if ($atlanmisAmaVar.Count -gt 0 -and ($DeleteHeic -or -not $GuiMode) -and -not (Test-Durdur)) {
+                Write-Log "Onceden var olan $($atlanmisAmaVar.Count) JPG, HEIC'leriyle karsilastiriliyor..." Cyan
+                Invoke-Paralel $atlanmisAmaVar 'dogrula' "Karsilastiriliyor:" {
+                    param($i, $n, $oge, $sonuc)
+                    if ($sonuc.Success) { $dogrulanan.Add($oge.File) }
+                    else {
+                        $sayim.kept++
+                        Write-Log "HEIC korunacak: $($oge.File.Name) - $($sonuc.Error)" DarkYellow
+                    }
+                }
+            }
+
+            $silinebilecekler = @($basarili) + @($dogrulanan)
+            if ($silinebilecekler.Count -gt 0 -and -not (Test-Durdur)) {
+                if (-not $GuiMode) { Write-Host "" }
+                $silHeic = if ($GuiMode) { [bool]$DeleteHeic } else { Ask-YesNo "JPG'si hazir olan $($silinebilecekler.Count) adet HEIC dosyasi silinsin mi? (geri alinabilir)" }
+                if ($silHeic) {
+                    $silinen = @(Remove-Guvenli $silinebilecekler)
+                    $sayim.delheic = $silinen.Count
+                    Write-Log "$($silinen.Count) adet HEIC dosyasi $silmeYeri." Green
+
+                    $pairedMovs = @($silinen | ForEach-Object { Get-PairedMov $_ } | Where-Object { $_ })
+                    if ($pairedMovs.Count -gt 0) {
+                        if (-not $GuiMode) { Write-Host "" }
+                        $silMov = if ($GuiMode) { [bool]$DeletePairedMov } else { Ask-YesNo "Silinen HEIC dosyalarina ait $($pairedMovs.Count) adet Live Photo videosu (.MOV) bulundu. Bunlar da silinsin mi?" }
+                        if ($silMov) {
+                            $sayim.delmov = @(Remove-Guvenli $pairedMovs).Count
+                            Write-Log "$($sayim.delmov) adet MOV dosyasi $silmeYeri." Green
                         } else {
-                            "Bilinmeyen hata"
+                            Write-Log "MOV dosyalari silinmedi." Yellow
                         }
-                        Write-Log "[$i/$($jobs.Count)] HATA: $($job.File.Name) - $hataMesaji" Red
                     }
+                } else {
+                    Write-Log "HEIC dosyalari silinmedi." Yellow
                 }
-                catch {
-                    $hatali++
-                    Write-Log "[$i/$($jobs.Count)] HATA: $($job.File.Name) - $($_.Exception.Message)" Red
-                }
-                finally {
-                    $job.Pipe.Dispose()
-                }
-            }
-
-            $pool.Close()
-            $pool.Dispose()
-        }
-
-        Write-Log ""
-        Write-Log "Donusturme tamamlandi. Basarili: $($basarili.Count)  Hatali: $hatali" Cyan
-        if ($tarihsiz -gt 0) {
-            Write-Log "Not: $tarihsiz dosyada cekim tarihi bilgisi bulunamadi; bu JPG'lerin dosya tarihi HEIC dosyasinin tarihinden alindi." Yellow
-        }
-
-        if ($hatali -gt 0) {
-            Write-Log "Not: Hatali dosyalar icin Windows'ta 'HEIF Image Extensions' ve 'HEVC Video Extensions' uygulamalarinin (Microsoft Store) kurulu oldugundan emin olun." Yellow
-        }
-
-        $silinebilecekler = @($basarili) + @($atlanmisAmaVar)
-        if ($silinebilecekler.Count -gt 0) {
-            Write-Host ""
-            $aciklama = "Basariyla donusturulen $($basarili.Count) adet HEIC dosyasi"
-            if ($atlanmisAmaVar.Count -gt 0) {
-                $aciklama += " ve daha once donusturulup JPG'si zaten var olan $($atlanmisAmaVar.Count) adet HEIC dosyasi"
-            }
-            $silHeic = Ask-YesNo "$aciklama (toplam $($silinebilecekler.Count) adet) silinsin mi?"
-            if ($silHeic) {
-                foreach ($f in $silinebilecekler) {
-                    Remove-Item -LiteralPath $f.FullName -Force
-                }
-                Write-Log "$($silinebilecekler.Count) adet HEIC dosyasi silindi." Green
-
-                $pairedMovs = @($silinebilecekler | ForEach-Object { Get-PairedMov $_ } | Where-Object { $_ })
-                if ($pairedMovs.Count -gt 0) {
-                    Write-Host ""
-                    $silMov = Ask-YesNo "Silinen HEIC dosyalarina ait $($pairedMovs.Count) adet Live Photo videosu (.MOV) bulundu. Bunlar da silinsin mi?"
-                    if ($silMov) {
-                        foreach ($m in $pairedMovs) { Remove-Item -LiteralPath $m.FullName -Force }
-                        Write-Log "$($pairedMovs.Count) adet MOV dosyasi silindi." Green
-                    } else {
-                        Write-Log "MOV dosyalari silinmedi." Yellow
-                    }
-                }
-            } else {
-                Write-Log "HEIC dosyalari silinmedi." Yellow
             }
         }
     }
 }
 
-if ($silAae) {
+if ($silAae -and -not (Test-Durdur)) {
     Write-Log ""
     $aaeFiles = @(Get-FilesByExtension @(".aae"))
     if ($aaeFiles.Count -gt 0) {
-        $aaeFiles | Remove-Item -Force
-        Write-Log "$($aaeFiles.Count) adet AAE dosyasi silindi." Green
+        $sayim.delaae = @(Remove-Guvenli $aaeFiles).Count
+        Write-Log "$($sayim.delaae) adet AAE dosyasi $silmeYeri." Green
     } else {
         Write-Log "Silinecek AAE dosyasi bulunamadi." Yellow
     }
 }
 
-Write-Host ""
+if (-not $GuiMode) { Write-Host "" }
 $tasiCift = $false
 if ($yapCiftTasi) {
-    $tasiCift = Ask-YesNo "Ciftlenen (icerigi ayni olan) resimler 'Ciftlenen_Resimler' klasorune tasinsin mi?"
+    $tasiCift = if ($GuiMode) { $true } else { Ask-YesNo "Ciftlenen (icerigi ayni olan) resimler 'Ciftlenen_Resimler' klasorune tasinsin mi?" }
 }
-if ($tasiCift) {
+if ($tasiCift -and -not (Test-Durdur)) {
     Write-Log ""
     Write-Log "Resimler karsilastiriliyor (icerik/hash bazli)..." Cyan
 
@@ -493,19 +759,26 @@ if ($tasiCift) {
     $hashGruplari = @{}
     $sayac = 0
     foreach ($f in $adaylar) {
+        if (Test-Durdur) { break }
         $sayac++
-        Write-Progress -Activity "Ciftlenen resimler araniyor" -Status "$sayac / $($adaylar.Count)  $($f.Name)" -PercentComplete ($sayac * 100 / $adaylar.Count)
+        if ($GuiMode) {
+            Write-GuiProgress $sayac $adaylar.Count "Ciftlenen resimler araniyor: $sayac / $($adaylar.Count)  $($f.Name)"
+        } else {
+            Write-Progress -Activity "Ciftlenen resimler araniyor" -Status "$sayac / $($adaylar.Count)  $($f.Name)" -PercentComplete ($sayac * 100 / $adaylar.Count)
+        }
         try { $hash = (Get-FileHash -LiteralPath $f.FullName -Algorithm SHA256 -ErrorAction Stop).Hash } catch { continue }
         if (-not $hashGruplari.ContainsKey($hash)) { $hashGruplari[$hash] = New-Object System.Collections.Generic.List[System.IO.FileInfo] }
         $hashGruplari[$hash].Add($f)
     }
-    Write-Progress -Activity "Ciftlenen resimler araniyor" -Completed
+    if (-not $GuiMode) { Write-Progress -Activity "Ciftlenen resimler araniyor" -Completed }
+    # Durdurulduysa tasimaya hic baslanmaz
+    if (Test-Durdur) { $hashGruplari.Clear() }
     $ciftGruplar = @($hashGruplari.Values | Where-Object { $_.Count -gt 1 })
 
     if ($ciftGruplar.Count -eq 0) {
         Write-Log "Ciftlenen resim bulunamadi." Yellow
     } else {
-        if (-not (Test-Path -LiteralPath $duplicatesFolder)) {
+        if (-not $PreviewOnly -and -not (Test-Path -LiteralPath $duplicatesFolder)) {
             New-Item -ItemType Directory -Path $duplicatesFolder | Out-Null
         }
 
@@ -517,6 +790,7 @@ if ($tasiCift) {
             $tasinacaklar = $grup | Where-Object { $_.FullName -ne $tutulacak.FullName }
 
             foreach ($f in $tasinacaklar) {
+                if (Test-Durdur) { break }
                 $pairedMov = Get-PairedMov $f
                 if (Move-ToFolder -f $f -folder $duplicatesFolder) {
                     $tasinan++
@@ -528,6 +802,7 @@ if ($tasiCift) {
                 }
             }
         }
+        $sayim.dupes = $tasinan
         Write-Log "$tasinan adet ciftlenen resim '$duplicatesFolder' klasorune tasindi." Green
         if ($tasinanMov -gt 0) {
             Write-Log "Bunlarla eslesen $tasinanMov adet Live Photo videosu (.MOV) da ayni klasore tasindi." Green
@@ -535,14 +810,14 @@ if ($tasiCift) {
     }
 }
 
-Write-Host ""
+if (-not $GuiMode) { Write-Host "" }
 $tasinanLivePhotoYollari = New-Object System.Collections.Generic.List[string]
 $tasiLivePhoto = $false
 if ($yapLivePhotoTasi) {
-    $tasiLivePhoto = Ask-YesNo "Fotograflarla eslesen Live Photo videolari (.MOV) 'LivePhoto_Videolari' klasorune tasinsin mi?"
+    $tasiLivePhoto = if ($GuiMode) { $true } else { Ask-YesNo "Fotograflarla eslesen Live Photo videolari (.MOV) 'LivePhoto_Videolari' klasorune tasinsin mi?" }
 }
 
-if ($tasiLivePhoto) {
+if ($tasiLivePhoto -and -not (Test-Durdur)) {
     Write-Log ""
     Write-Log "Live Photo videolari araniyor..." Cyan
 
@@ -552,26 +827,28 @@ if ($tasiLivePhoto) {
     if ($livePhotoMovlari.Count -eq 0) {
         Write-Log "Live Photo videosu bulunamadi." Yellow
     } else {
-        if (-not (Test-Path -LiteralPath $livePhotoFolder)) {
+        if (-not $PreviewOnly -and -not (Test-Path -LiteralPath $livePhotoFolder)) {
             New-Item -ItemType Directory -Path $livePhotoFolder | Out-Null
         }
         $tasinanLivePhoto = 0
         foreach ($f in $livePhotoMovlari) {
+            if (Test-Durdur) { break }
             if (Move-ToFolder -f $f -folder $livePhotoFolder) {
                 $tasinanLivePhotoYollari.Add($f.FullName)
                 $tasinanLivePhoto++
             }
         }
+        $sayim.live = $tasinanLivePhoto
         Write-Log "$tasinanLivePhoto adet Live Photo videosu '$livePhotoFolder' klasorune tasindi." Green
     }
 }
 
-Write-Host ""
+if (-not $GuiMode) { Write-Host "" }
 $tasiVideo = $false
 if ($yapVideoTasi) {
-    $tasiVideo = Ask-YesNo "Diger video dosyalari (.mp4, .mov, .avi, .mkv, .wmv, .m4v, .3gp) 'Videolar' klasorune tasinsin mi?"
+    $tasiVideo = if ($GuiMode) { $true } else { Ask-YesNo "Diger video dosyalari (.mp4, .mov, .avi, .mkv, .wmv, .m4v, .3gp) 'Videolar' klasorune tasinsin mi?" }
 }
-if ($tasiVideo) {
+if ($tasiVideo -and -not (Test-Durdur)) {
     Write-Log ""
     Write-Log "Video dosyalari araniyor..." Cyan
 
@@ -586,25 +863,27 @@ if ($tasiVideo) {
     if ($videoDosyalari.Count -eq 0) {
         Write-Log "Tasinacak video dosyasi bulunamadi." Yellow
     } else {
-        if (-not (Test-Path -LiteralPath $videosFolder)) {
+        if (-not $PreviewOnly -and -not (Test-Path -LiteralPath $videosFolder)) {
             New-Item -ItemType Directory -Path $videosFolder | Out-Null
         }
         $tasinanVideo = 0
         foreach ($f in $videoDosyalari) {
+            if (Test-Durdur) { break }
             if (Move-ToFolder -f $f -folder $videosFolder) {
                 $tasinanVideo++
             }
         }
+        $sayim.videos = $tasinanVideo
         Write-Log "$tasinanVideo adet video dosyasi '$videosFolder' klasorune tasindi." Green
     }
 }
 
-Write-Host ""
+if (-not $GuiMode) { Write-Host "" }
 $tasiCozunurluk = $false
 if ($yapCozunurlukTasi) {
-    $tasiCozunurluk = Ask-YesNo "Farkli cozunurlukte kaydedilmis ayni fotograflar bulunup dusuk cozunurluklu kopyalari 'Dusuk_Cozunurluklu_Kopyalar' klasorune tasinsin mi?"
+    $tasiCozunurluk = if ($GuiMode) { $true } else { Ask-YesNo "Farkli cozunurlukte kaydedilmis ayni fotograflar bulunup dusuk cozunurluklu kopyalari 'Dusuk_Cozunurluklu_Kopyalar' klasorune tasinsin mi?" }
 }
-if ($tasiCozunurluk) {
+if ($tasiCozunurluk -and -not (Test-Durdur)) {
     Write-Log ""
     Write-Log "Fotograflar isim+gorsel benzerligine gore karsilastiriliyor..." Cyan
 
@@ -631,10 +910,17 @@ if ($tasiCozunurluk) {
 
     $grupSayac = 0
     foreach ($anahtar in $anahtarGruplari.Keys) {
+        if (Test-Durdur) { break }
         $grupSayac++
-        Write-Progress -Activity "Farkli cozunurlukte ayni fotograflar araniyor" -Status "$grupSayac / $($anahtarGruplari.Count)  $anahtar" -PercentComplete ($grupSayac * 100 / $anahtarGruplari.Count)
+        if ($GuiMode) {
+            Write-GuiProgress $grupSayac $anahtarGruplari.Count "Farkli cozunurlukte fotograflar araniyor: $grupSayac / $($anahtarGruplari.Count)  $anahtar"
+        } else {
+            Write-Progress -Activity "Farkli cozunurlukte ayni fotograflar araniyor" -Status "$grupSayac / $($anahtarGruplari.Count)  $anahtar" -PercentComplete ($grupSayac * 100 / $anahtarGruplari.Count)
+        }
         $adayDosyalar = $anahtarGruplari[$anahtar]
         if ($adayDosyalar.Count -lt 2) { continue }
+        # Gorsel karsilastirma yavas oldugu icin onizlemede yalnizca aday sayisi verilir
+        if ($PreviewOnly) { $sayim.rescandidates += $adayDosyalar.Count; continue }
 
         $parmakIzleri = New-Object System.Collections.Generic.List[object]
         foreach ($f in $adayDosyalar) {
@@ -672,8 +958,9 @@ if ($tasiCozunurluk) {
         }
     }
 
-    Write-Progress -Activity "Farkli cozunurlukte ayni fotograflar araniyor" -Completed
+    if (-not $GuiMode) { Write-Progress -Activity "Farkli cozunurlukte ayni fotograflar araniyor" -Completed }
 
+    $sayim.resdup = $tasinanCozunurluk
     if ($tasinanCozunurluk -eq 0) {
         Write-Log "Farkli cozunurlukte ayni fotograf bulunamadi." Yellow
     } else {
@@ -687,17 +974,34 @@ if ($tasiCozunurluk) {
     }
 }
 
-Write-Host ""
-Write-Log "Bu turdaki islemler tamamlandi." Cyan
-$devamEt = Ask-YesNo "Ana menuye donup baska islem yapmak ister misiniz?"
+if (-not $GuiMode) { Write-Host "" }
+if (Test-Durdur) { Write-Log "Islem durduruldu; kalan dosyalara dokunulmadi." Yellow } else { Write-Log "Islemler tamamlandi." Cyan }
+foreach ($ad in $sayim.Keys) { Write-Sayi $ad $sayim[$ad] }
+Write-Sayi 'recyclebin' ([int]$kutuVar)
+if ($PreviewOnly) { exit 0 }
+if ($GuiMode) {
+    $devamEt = $false
+} else {
+    $devamEt = Ask-YesNo "Ana menuye donup baska islem yapmak ister misiniz?"
+}
 
 }
 
 Write-Log ""
 $logPath = Join-Path $root ("HEIC_Donustur_Log_" + (Get-Date -Format "yyyyMMdd_HHmmss") + ".txt")
-$logLines | Out-File -LiteralPath $logPath -Encoding UTF8
-Write-Host "Islem ozeti kaydedildi: $logPath" -ForegroundColor Cyan
-
-Write-Host ""
-Write-Host "Islem tamamlandi." -ForegroundColor Cyan
-Read-Host "Kapatmak icin Enter'a basin"
+try {
+    $logLines | Out-File -LiteralPath $logPath -Encoding UTF8 -ErrorAction Stop
+} catch {
+    Write-Log "Islem ozeti kaydedilemedi: $($_.Exception.Message)" Yellow
+    $logPath = $null
+}
+if ($GuiMode) {
+    if ($logPath) { [Console]::WriteLine("LOGFILE|$logPath") }
+    if (Test-Durdur) { exit 3 }
+    Write-GuiProgress 100 100 "Tamamlandi"
+} else {
+    if ($logPath) { Write-Host "Islem ozeti kaydedildi: $logPath" -ForegroundColor Cyan }
+    Write-Host ""
+    Write-Host "Islem tamamlandi." -ForegroundColor Cyan
+    Read-Host "Kapatmak icin Enter'a basin"
+}
