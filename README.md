@@ -24,9 +24,13 @@ tiklamak; kurulum ya da komut satiri bilgisi gerekmez.
    inceler ve ne yapacagini listeler; onaylarsaniz baslar. **Durdur** ile
    istediginiz an durdurabilirsiniz.
 
-> HEIC dosyalarini acabilmek icin Windows'ta **HEIF Image Extensions** ve
-> **HEVC Video Extensions** eklentileri kurulu olmalidir. Kurulu degilse
-> program pencerenin ustunde uyarir ve Microsoft Store sayfalarini acar.
+> EXE surumu HEIC cozucusunu icinde tasir; **hicbir eklenti kurmaniz gerekmez.**
+
+**HEIC onizleme:** Penceredeki *HEIC onizleme* dugmesi klasordeki HEIC'leri kucuk
+resim olarak listeler; tiklayinca buyuk acilir (ok tuslariyla gezinilir, Esc kapatir).
+Listenin altindaki *Windows klasorlerinde de goster* ayari, Dosya Gezgini'nde de
+HEIC kucuk resimlerini gosterir. Yonetici izni istemez, ayni yerden kapatilir.
+Windows eklentileri zaten kuruluysa bu ayara gerek yoktur.
 
 ## Ne yapar?
 
@@ -73,13 +77,14 @@ dosyasina kaydedilir.
 | `HEIC_Donustur.bat` | Script surumu icin cift tiklayip calistirilacak baslangic dosyasi. |
 | `HEIC_Donustur.ps1` | Asil islemi yapan PowerShell scripti. |
 | `PhotoDuplicateFinder.ps1` | Farkli cozunurlukteki ayni fotograflari tespit eden yardimci fonksiyonlar (`HEIC_Donustur.ps1` tarafindan kullanilir). |
+| `Onizleme.cs` / `HeicOku.cs` / `KucukResim.cs` | Gomulu cozucu, program ici onizleme ve Dosya Gezgini kucuk resimleri. |
 | `Launcher.cs` / `build.ps1` | Pencereli arayuz ve onu Windows'un yerlesik `csc.exe` derleyicisiyle tek dosya `HEIC_Donustur.exe` yapan derleme scripti. |
 
 ## Gereksinimler
 
-- Windows 10/11
-- Windows Store'dan **HEIF Image Extensions** ve **HEVC Video Extensions**
-  eklentileri (program ilk calistirmada kontrol eder ve eksikse yonlendirir)
+- Windows 10/11 (64 bit)
+- Yalnizca script surumu (`HEIC_Donustur.bat`) ve 32 bit Windows icin: Microsoft
+  Store'dan **HEIF Image Extensions** ve **HEVC Video Extensions** eklentileri
 
 ## Notlar
 
@@ -90,3 +95,7 @@ dosyasina kaydedilir.
   suruculerinde kutu olmadigi icin `Silinecek_Dosyalar` klasorune tasinir.
 - Script surumu (`HEIC_Donustur.bat`) ayni islemleri siyah ekranda, sorular
   sorarak yapar.
+- HEIC cozucu olarak [Magick.NET](https://github.com/dlemstra/Magick.NET)
+  (Apache-2.0) kullanilir. Icerdigi kutuphanelerin lisanslari programdaki
+  *Lisanslar* baglantisindadir. Cozucu ilk calistirmada
+  `%LOCALAPPDATA%\HEIC_Donustur` klasorune cikarilir.

@@ -12,7 +12,8 @@
     [switch]$MoveResolutionDuplicates,
     [switch]$PreviewOnly,
     [ValidateRange(1, 100)][int]$JpegQuality = 90,
-    [string]$CancelFile
+    [string]$CancelFile,
+    [string]$DecoderDir
 )
 
 if ($GuiMode -or $CheckCodecsOnly) {
@@ -65,7 +66,7 @@ function Write-Sayi([string]$ad, [long]$deger) {
 # eldeki dosyayi bitirip duzgunce durur ve ozeti yine kaydeder.
 function Test-Durdur { return [bool]($CancelFile -and (Test-Path -LiteralPath $CancelFile)) }
 
-$Version = "1.5"
+$Version = "1.6"
 
 if (-not $GuiMode) {
     Write-Host ""
@@ -96,8 +97,21 @@ if (-not $GuiMode) {
     Write-Log ""
 }
 
-# --- HEIF/HEVC codec kontrolu (yalnizca donusturme icin gerekli) ---
+# --- Gomulu cozucu (EXE surumu verir): varsa Windows eklentilerine gerek kalmaz ---
+if ($DecoderDir) {
+    try {
+        Add-Type -Path (Join-Path $DecoderDir "Magick.NET.Core.dll") -ErrorAction Stop
+        Add-Type -Path (Join-Path $DecoderDir "Magick.NET-Q8-x64.dll") -ErrorAction Stop
+        (New-Object ImageMagick.MagickImage).Dispose()
+    } catch {
+        Write-Log "Gomulu cozucu yuklenemedi, Windows eklentileri kullanilacak: $($_.Exception.Message)" Yellow
+        $DecoderDir = ""
+    }
+}
+
+# --- HEIF/HEVC codec kontrolu (yalnizca gomulu cozucu yoksa ve donusturme icin gerekli) ---
 function Assert-Codec {
+    if ($DecoderDir) { return }
     $heifOk = [bool](Get-AppxPackage -Name "*HEIFImageExtension*")
     $hevcOk = [bool](Get-AppxPackage -Name "*HEVCVideoExtension*")
     if ($heifOk -and $hevcOk) { return }
@@ -196,7 +210,7 @@ $null = [Windows.Storage.Streams.IRandomAccessStream,Windows.Storage.Streams,Con
 # Bu script blogu paralel donusturme icin her runspace'de ayri ayri calistirilir,
 # bu yuzden WinRT hazirligi ve yardimci fonksiyonlar kendi icinde tekrar tanimlanir.
 $ConvertScriptBlock = {
-    param($srcPath, $destPath, $mod, $kalite, $durdurDosyasi)
+    param($srcPath, $destPath, $mod, $kalite, $durdurDosyasi, $cozucuDir)
 
     if ($durdurDosyasi -and (Test-Path -LiteralPath $durdurDosyasi)) {
         return [PSCustomObject]@{ Success = $false; Stopped = $true; Error = "Durduruldu"; DateCopied = $false }
@@ -225,6 +239,35 @@ $ConvertScriptBlock = {
         $netTask.Wait(-1) | Out-Null
     }
 
+    # Gomulu cozucuyle dosyayi acar. Dosya adi degil icerik verilir, cunku ImageMagick
+    # addaki [ ] ve % karakterlerini yorumlar.
+    function Open-Magick([string]$yol) {
+        $img = New-Object ImageMagick.MagickImage
+        try { $img.Read([System.IO.File]::ReadAllBytes($yol)) } catch { $img.Dispose(); throw }
+        $img.AutoOrient()
+        return $img
+    }
+
+    # EXIF cekim tarihi. $yerel: saat dilimi bilgisini hesaba katip bu bilgisayarin saatine cevirir.
+    function Get-MagickTarih($img, [bool]$yerel) {
+        $exif = $img.GetExifProfile()
+        if (-not $exif) { return $null }
+        $v = $exif.GetValue([ImageMagick.ExifTag]::DateTimeOriginal)
+        if (-not $v) { return $null }
+        $kultur = [Globalization.CultureInfo]::InvariantCulture
+        $d = [DateTime]::MinValue
+        if (-not [DateTime]::TryParseExact($v.Value.Trim([char]0, ' '), 'yyyy:MM:dd HH:mm:ss', $kultur, 'None', [ref]$d)) { return $null }
+        $dilim = [TimeSpan]::Zero
+        $o = $exif.GetValue([ImageMagick.ExifTag]::OffsetTimeOriginal)
+        if (-not $yerel) { return New-Object DateTimeOffset $d, $dilim }
+        if ($o -and $o.Value.Trim([char]0, ' ') -match '^([+-])(\d\d):(\d\d)$') {
+            $dilim = New-Object TimeSpan ([int]$Matches[2]), ([int]$Matches[3]), 0
+            if ($Matches[1] -eq '-') { $dilim = $dilim.Negate() }
+            return (New-Object DateTimeOffset $d, $dilim).LocalDateTime
+        }
+        return $d
+    }
+
     # Yarim kalmis JPG'leri yakalar: saglam bir JPG'nin sonunda FF D9 (bitis isareti) bulunur.
     # Bazi telefonlar isaretten sonra ek veri yazdigi icin son 64 KB'a bakilir.
     function Test-JpgSonu([string]$yol) {
@@ -246,6 +289,21 @@ $ConvertScriptBlock = {
 
     # Karsilastirma icin 32x32'lik kucuk kopya, gercek boyut ve cekim tarihini okur.
     function Get-GorselOzet([string]$yol) {
+        if ($cozucuDir) {
+            $img = Open-Magick $yol
+            try {
+                $w = [int]$img.Width
+                $h = [int]$img.Height
+                $tarih = Get-MagickTarih $img $false
+                $olcu = New-Object ImageMagick.MagickGeometry 32, 32
+                $olcu.IgnoreAspectRatio = $true
+                $img.Scale($olcu)
+                [void]$img.TransformColorSpace([ImageMagick.ColorProfiles]::SRGB)
+                $pikseller = $img.GetPixels()
+                try { $px = $pikseller.ToByteArray("BGRA") } finally { $pikseller.Dispose() }
+                return [PSCustomObject]@{ W = $w; H = $h; Px = $px; Tarih = $tarih }
+            } finally { $img.Dispose() }
+        }
         $akis = $null
         try {
             $dosya = Await ([Windows.Storage.StorageFile]::GetFileFromPathAsync($yol)) ([Windows.Storage.StorageFile])
@@ -304,6 +362,20 @@ $ConvertScriptBlock = {
         $tamamlandi = $false
 
         try {
+          if ($cozucuDir) {
+            # EXIF (tarih, konum, kamera, lens...) goruntuyle birlikte tasinir. Yon bilgisi, pikseller
+            # donduruldugu icin AutoOrient tarafindan "normal"e cekilir. Renkler sRGB'ye cevrilir.
+            $img = Open-Magick $srcPath
+            try {
+                $beklenenW = $img.Width
+                $beklenenH = $img.Height
+                $cekimTarihi = Get-MagickTarih $img $true
+                [void]$img.TransformColorSpace([ImageMagick.ColorProfiles]::SRGB)
+                $img.Quality = $kalite
+                $img.Settings.SetDefine([ImageMagick.MagickFormat]::Jpeg, "sampling-factor", "4:2:0")
+                [System.IO.File]::WriteAllBytes($geciciYol, $img.ToByteArray([ImageMagick.MagickFormat]::Jpeg))
+            } finally { $img.Dispose() }
+          } else {
             $file       = Await ([Windows.Storage.StorageFile]::GetFileFromPathAsync($srcPath)) ([Windows.Storage.StorageFile])
             $srcStream  = Await ($file.OpenAsync([Windows.Storage.FileAccessMode]::Read)) ([Windows.Storage.Streams.IRandomAccessStream])
             $decoder    = Await ([Windows.Graphics.Imaging.BitmapDecoder]::CreateAsync($srcStream)) ([Windows.Graphics.Imaging.BitmapDecoder])
@@ -382,6 +454,7 @@ $ConvertScriptBlock = {
             $beklenenH = $decoder.OrientedPixelHeight
             $destStream.Dispose()
             $destStream = $null
+          }
 
             $ozet = Get-GorselOzet $geciciYol
             if ($ozet.W -ne $beklenenW -or $ozet.H -ne $beklenenH -or -not (Test-JpgSonu $geciciYol)) {
@@ -441,7 +514,7 @@ function Invoke-Paralel($liste, [string]$mod, [string]$durum, [scriptblock]$geri
         foreach ($item in $liste) {
             $ps = [powershell]::Create()
             $ps.RunspacePool = $pool
-            [void]$ps.AddScript($ConvertScriptBlock).AddArgument($item.File.FullName).AddArgument($item.Dest).AddArgument($mod).AddArgument($JpegQuality).AddArgument($CancelFile)
+            [void]$ps.AddScript($ConvertScriptBlock).AddArgument($item.File.FullName).AddArgument($item.Dest).AddArgument($mod).AddArgument($JpegQuality).AddArgument($CancelFile).AddArgument($DecoderDir)
             $jobs.Add([PSCustomObject]@{ Pipe = $ps; Handle = $ps.BeginInvoke(); Item = $item })
         }
         Write-GuiProgress 0 $jobs.Count $durum
@@ -685,7 +758,7 @@ if ($yapDonustur) {
             if ($durumu.tarihsiz -gt 0) {
                 Write-Log "Not: $($durumu.tarihsiz) dosyada cekim tarihi bilgisi bulunamadi; bu JPG'lerin dosya tarihi HEIC dosyasinin tarihinden alindi." Yellow
             }
-            if ($sayim.failed -gt 0) {
+            if ($sayim.failed -gt 0 -and -not $DecoderDir) {
                 Write-Log "Not: Hatali dosyalar icin Windows'ta 'HEIF Image Extensions' ve 'HEVC Video Extensions' uygulamalarinin (Microsoft Store) kurulu oldugundan emin olun." Yellow
             }
 

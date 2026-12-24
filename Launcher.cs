@@ -14,8 +14,8 @@ using System.Windows.Forms;
 [assembly: AssemblyTitle("HEIC -> JPEG Donusturucu")]
 [assembly: AssemblyDescription("iPhone HEIC fotograflarini JPEG'e donusturur ve fotograf arsivini duzenler.")]
 [assembly: AssemblyProduct("HEIC -> JPEG Donusturucu")]
-[assembly: AssemblyVersion("1.5.0.0")]
-[assembly: AssemblyFileVersion("1.5.0.0")]
+[assembly: AssemblyVersion("1.6.0.0")]
+[assembly: AssemblyFileVersion("1.6.0.0")]
 
 namespace HeicDonustur
 {
@@ -147,12 +147,18 @@ namespace HeicDonustur
             return 1;
         }
 
-        public static void Save(string exeDir, string folder, int qualityIndex)
+        public static bool LoadPreview()
+        {
+            string[] lines = Read();
+            return lines.Length >= 4 && lines[3] == "1";
+        }
+
+        public static void Save(string exeDir, string folder, int qualityIndex, bool preview)
         {
             try
             {
                 Directory.CreateDirectory(Path.GetDirectoryName(FilePath));
-                File.WriteAllLines(FilePath, new[] { exeDir, folder, qualityIndex.ToString() }, Encoding.UTF8);
+                File.WriteAllLines(FilePath, new[] { exeDir, folder, qualityIndex.ToString(), preview ? "1" : "0" }, Encoding.UTF8);
             }
             catch { }
         }
@@ -782,7 +788,7 @@ namespace HeicDonustur
             "PhotoDuplicateFinder.ps1"
         };
 
-        private const string AppVersion = "1.5";
+        private const string AppVersion = "1.6";
 
         private string _tempDir;
         private string _psExe;
@@ -809,6 +815,8 @@ namespace HeicDonustur
         private ModernButton _btnBrowse;
         private ModernButton _btnOpenFolder;
 
+        private OptionToggleRow _optPreview;
+        private PreviewPanel _preview;
         private OptionToggleRow _optConvert;
         private OptionToggleRow _optDeleteHeic;
         private OptionToggleRow _optDeleteMov;
@@ -981,6 +989,20 @@ namespace HeicDonustur
             header.Controls.Add(picLogo);
             header.Controls.Add(lblTitle);
             header.Controls.Add(lblSubtitle);
+            LinkLabel lnkLicense = new LinkLabel();
+            lnkLicense.Text = "Lisanslar";
+            lnkLicense.Font = Ui.F("Segoe UI", 8f);
+            lnkLicense.LinkColor = Color.FromArgb(199, 232, 220);
+            lnkLicense.LinkBehavior = LinkBehavior.HoverUnderline;
+            lnkLicense.BackColor = Color.Transparent;
+            lnkLicense.AutoSize = true;
+            lnkLicense.Anchor = AnchorStyles.Top | AnchorStyles.Right;
+            lnkLicense.Location = new Point(header.Width - 72, 48);
+            lnkLicense.Click += delegate
+            {
+                try { Process.Start("notepad.exe", QuoteArg(Path.Combine(Decoder.Folder, "Notice.txt"))); } catch { }
+            };
+            header.Controls.Add(lnkLicense);
             header.Controls.Add(lblVersion);
 
             // 2. Codec Warning Banner (hidden by default)
@@ -1032,6 +1054,7 @@ namespace HeicDonustur
             _folderCard = new RoundedCardPanel();
             _folderCard.Dock = DockStyle.Fill;
             _folderCard.Height = 104;
+            _folderCard.Width = 760;
             _folderCard.Margin = new Padding(0, 0, 0, 12);
 
             Label lblFolderTitle = new Label();
@@ -1104,6 +1127,12 @@ namespace HeicDonustur
             _lblFolderStats.AutoSize = true;
             _lblFolderStats.Location = new Point(16, 78);
 
+            _optPreview = CreateOptionRow("HEIC önizleme", "", "", 0, false, false, false);
+            _optPreview.Size = new Size(168, 28);
+            _optPreview.Location = new Point(_folderCard.Width - 168 - 12, 7);
+            _optPreview.Anchor = AnchorStyles.Top | AnchorStyles.Right;
+
+            _folderCard.Controls.Add(_optPreview);
             _folderCard.Controls.Add(lblFolderTitle);
             _folderCard.Controls.Add(lblFolderHint);
             _folderCard.Controls.Add(folderRow);
@@ -1318,6 +1347,10 @@ namespace HeicDonustur
             mainTable.Controls.Add(logCard, 0, 3);
 
             this.Controls.Add(mainTable);
+            _preview = new PreviewPanel();
+            _preview.Dock = DockStyle.Right;
+            _preview.Visible = false;
+            this.Controls.Add(_preview);
             this.Controls.Add(_codecBanner);
             this.Controls.Add(header);
         }
@@ -1369,8 +1402,14 @@ namespace HeicDonustur
 
         private void WireEvents()
         {
+            _optPreview.CheckedChanged += delegate
+            {
+                ApplyPreview(_optPreview.Checked);
+                SaveSettings();
+            };
             this.Shown += delegate
             {
+                if (Settings.LoadPreview()) _optPreview.Checked = true;
                 _txtFolder.SelectionStart = _txtFolder.TextLength;
                 _txtFolder.SelectionLength = 0;
                 _btnStart.Focus();
@@ -1428,6 +1467,24 @@ namespace HeicDonustur
             };
         }
 
+        private void SaveSettings()
+        {
+            Settings.Save(_exeDir, _txtFolder.Text.Trim(), _cmbQuality.SelectedIndex, _optPreview.Checked);
+        }
+
+        // Onizleme acilinca pencere saga dogru genisler, ekrana sigmiyorsa sola kayar.
+        private void ApplyPreview(bool on)
+        {
+            if (on == _preview.Visible) return;
+            _preview.Visible = on;
+            if (this.WindowState != FormWindowState.Normal) return;
+            Rectangle wa = Screen.FromControl(this).WorkingArea;
+            this.Width = on
+                ? Math.Min(wa.Width, this.Width + _preview.Width)
+                : Math.Max(this.MinimumSize.Width, this.Width - _preview.Width);
+            if (this.Right > wa.Right) this.Left = Math.Max(wa.Left, wa.Right - this.Width);
+        }
+
         private void ScanFolderStatsAsync(string folderPath)
         {
             int gen = Interlocked.Increment(ref _scanGeneration);
@@ -1436,6 +1493,7 @@ namespace HeicDonustur
             {
                 _lblFolderStats.ForeColor = Color.FromArgb(180, 83, 9);
                 _lblFolderStats.Text = "Geçerli bir klasör yolu girin veya klasör seçin.";
+                _preview.SetFiles(new List<string>());
                 return;
             }
 
@@ -1445,6 +1503,7 @@ namespace HeicDonustur
             ThreadPool.QueueUserWorkItem(delegate
             {
                 int heicCount = 0;
+                List<string> heicFiles = new List<string>();
                 int photoCount = 0;
                 int videoCount = 0;
                 int aaeCount = 0;
@@ -1474,7 +1533,7 @@ namespace HeicDonustur
                             {
                                 if (gen != _scanGeneration) return;
                                 string ext = Path.GetExtension(file).ToLowerInvariant();
-                                if (ext == ".heic") heicCount++;
+                                if (ext == ".heic") { heicCount++; heicFiles.Add(file); }
                                 else if (ext == ".jpg" || ext == ".jpeg" || ext == ".png") photoCount++;
                                 else if (ext == ".aae") aaeCount++;
                                 else if (ext == ".mov" || ext == ".mp4" || ext == ".avi" || ext == ".mkv" || ext == ".wmv" || ext == ".m4v" || ext == ".3gp") videoCount++;
@@ -1507,6 +1566,7 @@ namespace HeicDonustur
                     _lblFolderStats.ForeColor = heicCount > 0
                         ? Color.FromArgb(11, 107, 79)
                         : Color.FromArgb(100, 116, 110);
+                    _preview.SetFiles(heicFiles);
                     _lblFolderStats.Text = string.Format(
                         "Klasörde: {0} HEIC  ·  {1} fotoğraf  ·  {2} video  ·  {3} AAE",
                         heicCount, photoCount, videoCount, aaeCount);
@@ -1602,6 +1662,12 @@ namespace HeicDonustur
             {
                 bool heifOk = true;
                 bool hevcOk = true;
+                if (Decoder.Dir != null) return; // gomulu cozucu calisiyor, eklenti gerekmez
+                SafeInvoke(delegate
+                {
+                    _optPreview.Checked = false;
+                    _optPreview.Enabled = false;
+                });
                 try
                 {
                     ProcessStartInfo psi = new ProcessStartInfo
@@ -1707,7 +1773,7 @@ namespace HeicDonustur
             if (_optOtherVideos.Checked) args.Append(" -MoveOtherVideos");
             if (_optResDup.Checked) args.Append(" -MoveResolutionDuplicates");
 
-            Settings.Save(_exeDir, workDir, _cmbQuality.SelectedIndex);
+            SaveSettings();
             SetRunningState(true);
             _userCancelled = false;
             _lastLogFile = null;
@@ -1795,6 +1861,8 @@ namespace HeicDonustur
         private void RunPowerShellWorker(string baseArgs, string arguments, string workDir, bool preview)
         {
             int exitCode = -1;
+            string decoderDir = Decoder.Dir;
+            if (decoderDir != null) arguments += " -DecoderDir " + QuoteArg(decoderDir);
             try
             {
                 ProcessStartInfo psi = new ProcessStartInfo
@@ -2017,6 +2085,7 @@ namespace HeicDonustur
         private void SetRunningState(bool running)
         {
             _isRunning = running;
+            _preview.Paused = running;
             _btnStart.Enabled = !running;
             _btnCancel.Enabled = running;
             _txtFolder.Enabled = !running;

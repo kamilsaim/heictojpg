@@ -7,6 +7,7 @@ if (-not $root) { $root = Split-Path -Parent $MyInvocation.MyCommand.Path }
 $psMain = Join-Path $root "HEIC_Donustur.ps1"
 $psDup  = Join-Path $root "PhotoDuplicateFinder.ps1"
 $csFile = Join-Path $root "Launcher.cs"
+$csOnizleme = Join-Path $root "Onizleme.cs"
 $logoPng = Join-Path $root "logo.png"
 if (-not (Test-Path -LiteralPath $logoPng)) {
     $logoPng = Join-Path $root "assets\logo.png"
@@ -111,6 +112,47 @@ function Build-IconsFromPng([string]$SourcePng, [string]$OutIco, [string]$OutHea
     }
 }
 
+# --- Gomulu HEIC cozucu: Magick.NET (Apache-2.0, https://github.com/dlemstra/Magick.NET) ---
+# DLL'ler depoda tutulmaz; ilk derlemede nuget.org'dan indirilip SHA-512 ile dogrulanir.
+$cozucuDir = Join-Path $root "cozucu"
+$surum = "15.1.2"
+$paketler = @(
+    @{ Id = "magick.net-q8-x64"; Sha512 = "G8CZWEuHqmVLe1kDUhGkG/QimO4zVw6h5jfVrfFBOku/TcVjxvifi7He99kgD1LQ8+AmA6OUsZglyp+o3GQDKA=="
+       Dosyalar = @("lib/netstandard20/Magick.NET-Q8-x64.dll", "runtimes/win-x64/native/Magick.Native-Q8-x64.dll", "Notice.txt") },
+    @{ Id = "magick.net.core"; Sha512 = "ioAeLK/m7W/3g/WIkHylmPEDItmtDR1YMfGaKJp8UG/03eFO7kYspbQrNZ8bqcPEn58WY9eeCjR1hnvLzsFm7Q=="
+       Dosyalar = @("lib/netstandard20/Magick.NET.Core.dll") }
+)
+
+Add-Type -AssemblyName System.IO.Compression, System.IO.Compression.FileSystem
+if (-not (Test-Path -LiteralPath $cozucuDir)) { New-Item -ItemType Directory -Path $cozucuDir | Out-Null }
+foreach ($paket in $paketler) {
+    $nupkg = Join-Path $cozucuDir "$($paket.Id).$surum.nupkg"
+    if (-not (Test-Path -LiteralPath $nupkg)) {
+        Write-Host "Indiriliyor: $($paket.Id) $surum" -ForegroundColor Cyan
+        [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+        (New-Object Net.WebClient).DownloadFile("https://api.nuget.org/v3-flatcontainer/$($paket.Id)/$surum/$($paket.Id).$surum.nupkg", $nupkg)
+    }
+    $sha = [Security.Cryptography.SHA512]::Create()
+    $ozet = [Convert]::ToBase64String($sha.ComputeHash([IO.File]::ReadAllBytes($nupkg)))
+    if ($ozet -ne $paket.Sha512) { throw "$nupkg beklenen SHA-512 ile uyusmuyor; silip yeniden deneyin." }
+
+    $zip = [IO.Compression.ZipFile]::OpenRead($nupkg)
+    try {
+        foreach ($yol in $paket.Dosyalar) {
+            $hedef = Join-Path $cozucuDir (Split-Path $yol -Leaf)
+            $okuyucu = $zip.GetEntry($yol).Open()
+            $bellek = New-Object IO.MemoryStream
+            try { $okuyucu.CopyTo($bellek) } finally { $okuyucu.Dispose() }
+            # Ayni icerik zaten oradaysa yeniden yazma (antivirus yeni DLL'i kisa sure kilitleyebiliyor)
+            $bellek.Position = 0
+            $yeniOzet = (Get-FileHash -InputStream $bellek -Algorithm SHA256).Hash
+            if (-not (Test-Path -LiteralPath $hedef) -or (Get-FileHash -LiteralPath $hedef -Algorithm SHA256).Hash -ne $yeniOzet) {
+                [IO.File]::WriteAllBytes($hedef, $bellek.ToArray())
+            }
+        }
+    } finally { $zip.Dispose() }
+}
+
 $csc = @(
     "C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe",
     "C:\Windows\Microsoft.NET\Framework\v4.0.30319\csc.exe"
@@ -119,6 +161,29 @@ $csc = @(
 if (-not $csc) {
     throw "csc.exe bulunamadi (.NET Framework 4.x gerekli)."
 }
+
+$netstandard = Join-Path (Split-Path $csc) 'netstandard.dll'
+
+Write-Host "Derleniyor: KucukResim.dll" -ForegroundColor Cyan
+& $csc /nologo /target:library /optimize+ /platform:x64 /codepage:65001 /reference:System.Drawing.dll `
+    "/reference:$netstandard" "/reference:$cozucuDir\Magick.NET.Core.dll" "/reference:$cozucuDir\Magick.NET-Q8-x64.dll" `
+    "/out:$cozucuDir\KucukResim.dll" (Join-Path $root "KucukResim.cs") (Join-Path $root "HeicOku.cs")
+if ($LASTEXITCODE -ne 0) { throw "KucukResim.dll derlenemedi (cikis kodu: $LASTEXITCODE)." }
+
+$cozucuKaynaklari = @()
+$satirlar = @()
+foreach ($dll in (@($paketler | ForEach-Object { $_.Dosyalar } | ForEach-Object { Split-Path $_ -Leaf }) + "KucukResim.dll")) {
+    $kaynak = Join-Path $cozucuDir $dll
+    $satirlar += "$dll|$((Get-FileHash -LiteralPath $kaynak -Algorithm SHA256).Hash)"
+    $giris = [IO.File]::OpenRead($kaynak)
+    $cikis = [IO.File]::Create("$kaynak.gz")
+    $gz = New-Object IO.Compression.GZipStream($cikis, [IO.Compression.CompressionLevel]::Optimal)
+    try { $giris.CopyTo($gz) } finally { $gz.Dispose(); $cikis.Dispose(); $giris.Dispose() }
+    $cozucuKaynaklari += "/resource:$kaynak.gz,$dll.gz"
+}
+$liste = Join-Path $cozucuDir "cozucu.txt"
+[IO.File]::WriteAllLines($liste, $satirlar)
+$cozucuKaynaklari += "/resource:$liste,cozucu.txt"
 
 Write-Host "Logo isleniyor: $logoPng -> $icoPath" -ForegroundColor Cyan
 Build-IconsFromPng -SourcePng $logoPng -OutIco $icoPath -OutHeaderPng $headerLogoPath
@@ -132,12 +197,16 @@ Write-Host "Derleniyor: $outExe" -ForegroundColor Cyan
     /codepage:65001 `
     /reference:System.Windows.Forms.dll `
     /reference:System.Drawing.dll `
+    "/reference:$netstandard" `
+    "/reference:$cozucuDir\Magick.NET.Core.dll" `
+    "/reference:$cozucuDir\Magick.NET-Q8-x64.dll" `
+    $cozucuKaynaklari `
     /win32icon:$icoPath `
     "/resource:$psMain,HEIC_Donustur.ps1" `
     "/resource:$psDup,PhotoDuplicateFinder.ps1" `
     "/resource:$headerLogoPath,logo_header.png" `
     "/out:$outExe" `
-    $csFile
+    $csFile $csOnizleme (Join-Path $root "HeicOku.cs")
 
 if ($LASTEXITCODE -ne 0) {
     throw "Derleme basarisiz (cikis kodu: $LASTEXITCODE)."
