@@ -14,8 +14,8 @@ using System.Windows.Forms;
 [assembly: AssemblyTitle("HEIC -> JPEG Donusturucu")]
 [assembly: AssemblyDescription("iPhone HEIC fotograflarini JPEG'e donusturur ve fotograf arsivini duzenler.")]
 [assembly: AssemblyProduct("HEIC -> JPEG Donusturucu")]
-[assembly: AssemblyVersion("1.6.0.0")]
-[assembly: AssemblyFileVersion("1.6.0.0")]
+[assembly: AssemblyVersion("1.6.1.0")]
+[assembly: AssemblyFileVersion("1.6.1.0")]
 
 namespace HeicDonustur
 {
@@ -788,7 +788,7 @@ namespace HeicDonustur
             "PhotoDuplicateFinder.ps1"
         };
 
-        private const string AppVersion = "1.6";
+        private const string AppVersion = "1.6.1";
 
         private string _tempDir;
         private string _psExe;
@@ -1745,6 +1745,9 @@ namespace HeicDonustur
                 MessageBox.Show("Lütfen geçerli bir hedef klasör seçin.", "Geçersiz Klasör", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 return;
             }
+
+            // Goreli yol: script bu klasorun icinde baslatildigi icin yol ikinci kez eklenirdi
+            if (!Path.IsPathRooted(workDir)) workDir = Path.GetFullPath(workDir);
 
             bool anySelected = _optConvert.Checked || _optDeleteAae.Checked || _optExactDup.Checked ||
                                _optLivePhoto.Checked || _optOtherVideos.Checked || _optResDup.Checked;

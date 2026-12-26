@@ -19,9 +19,12 @@ function Get-ImgKey {
     # .NET Regex kullaniyoruz, aksi halde "img_0021.jpg" gibi kucuk harfli
     # dosya adlari eslesmez.
     $regexOptions = [System.Text.RegularExpressions.RegexOptions]'IgnoreCase, CultureInvariant'
-    $match = [System.Text.RegularExpressions.Regex]::Match($FileName, 'IMG_(\d{4,})', $regexOptions)
+    # Android adlarinda (IMG_20230101_120000.jpg) saat, milisaniye ve seri cekim numarasi da
+    # anahtara girer; yalniz tarih alinirsa ayni gunun tum fotograflari kopya adayi olur.
+    $desen = 'IMG_(\d{8}[_-]\d{6}(?!\d)(?:_BURST\d+|_\d{3,})?|\d{4,})'
+    $match = [System.Text.RegularExpressions.Regex]::Match($FileName, $desen, $regexOptions)
     if ($match.Success) {
-        return "IMG_$($match.Groups[1].Value)"
+        return "IMG_$($match.Groups[1].Value.ToUpperInvariant())"
     }
     return $null
 }
@@ -36,27 +39,40 @@ function Get-HammingDistance {
     return $count
 }
 
-function Get-DHash {
+# Resmi 9x8'e kucultup 72 gri degeri satir satir dondurur.
+function Get-GraySamples {
     param([Parameter(Mandatory)][System.Drawing.Bitmap]$Bitmap)
 
     $small = New-Object System.Drawing.Bitmap($Bitmap, (New-Object System.Drawing.Size(9, 8)))
     try {
-        $hash = [uint64]0
-        $bit = 0
         for ($y = 0; $y -lt 8; $y++) {
-            for ($x = 0; $x -lt 8; $x++) {
-                $c1 = $small.GetPixel($x, $y)
-                $c2 = $small.GetPixel($x + 1, $y)
-                $g1 = 0.299 * $c1.R + 0.587 * $c1.G + 0.114 * $c1.B
-                $g2 = 0.299 * $c2.R + 0.587 * $c2.G + 0.114 * $c2.B
-                if ($g1 -gt $g2) { $hash = $hash -bor ([uint64]1 -shl $bit) }
-                $bit++
+            for ($x = 0; $x -lt 9; $x++) {
+                $c = $small.GetPixel($x, $y)
+                0.299 * $c.R + 0.587 * $c.G + 0.114 * $c.B
             }
         }
-        return $hash
     } finally {
         $small.Dispose()
     }
+}
+
+function Get-DHashFromSamples {
+    param([Parameter(Mandatory)][double[]]$Samples)
+
+    $hash = [uint64]0
+    $bit = 0
+    for ($y = 0; $y -lt 8; $y++) {
+        for ($x = 0; $x -lt 8; $x++) {
+            if ($Samples[$y * 9 + $x] -gt $Samples[$y * 9 + $x + 1]) { $hash = $hash -bor ([uint64]1 -shl $bit) }
+            $bit++
+        }
+    }
+    return $hash
+}
+
+function Get-DHash {
+    param([Parameter(Mandatory)][System.Drawing.Bitmap]$Bitmap)
+    return Get-DHashFromSamples -Samples (Get-GraySamples -Bitmap $Bitmap)
 }
 
 $script:ExifOrientationPropertyId = 0x0112
@@ -87,10 +103,13 @@ function Get-ImageFingerprint {
         $bmp = New-Object System.Drawing.Bitmap($Path)
         try {
             $corrected = Get-OrientationCorrectedBitmap -Bitmap $bmp
-            $hash = Get-DHash -Bitmap $corrected
+            $samples = @(Get-GraySamples -Bitmap $corrected)
+            $range = $samples | Measure-Object -Minimum -Maximum
             [PSCustomObject]@{
                 Path     = $Path
-                Hash     = $hash
+                Hash     = Get-DHashFromSamples -Samples $samples
+                # Duz renk karede fark hash'i anlamsizdir: beyaz ile lacivert ayni hash'i verir
+                Flat     = ($range.Maximum - $range.Minimum) -lt 8
                 Width    = $corrected.Width
                 Height   = $corrected.Height
                 FileSize = (Get-Item -LiteralPath $Path).Length
@@ -117,7 +136,9 @@ function Resolve-DuplicateClusters {
     $nextClusterId = 0
 
     for ($i = 0; $i -lt $n; $i++) {
+        if ($Fingerprints[$i].Flat) { continue }
         for ($j = $i + 1; $j -lt $n; $j++) {
+            if ($Fingerprints[$j].Flat) { continue }
             $distance = Get-HammingDistance -A $Fingerprints[$i].Hash -B $Fingerprints[$j].Hash
             if ($distance -le $Threshold) {
                 if ($clusterIndex[$i] -eq -1 -and $clusterIndex[$j] -eq -1) {

@@ -33,6 +33,16 @@ if (-not $scriptDir) { $scriptDir = Split-Path -Parent $MyInvocation.MyCommand.P
 if ($WorkDir) {
     $trimmed = $WorkDir.TrimEnd('\')
     $root = if ($trimmed -match '^[A-Za-z]:$') { "$trimmed\" } else { $trimmed }
+    # Goreli yol mutlak yapilir: klasor haric tutma, dosyalarin tam yoluyla karsilastirir.
+    # PowerShell 5.1, adinda [ ] olan bir klasorde baslatilinca konumunu kendi kurulum klasorune
+    # ($PSHOME) ayarlar; o durumda surecin gercek calisma klasoru kullanilir.
+    if (-not [System.IO.Path]::IsPathRooted($root)) {
+        $konum = (Get-Location -PSProvider FileSystem).ProviderPath
+        if ($konum -eq $PSHOME) { $konum = [Environment]::CurrentDirectory }
+        $root = [System.IO.Path]::Combine($konum, $root)
+    }
+    $root = [System.IO.Path]::GetFullPath($root)
+    if ($root.Length -gt 3) { $root = $root.TrimEnd('\') }
 } else {
     $root = $scriptDir
 }
@@ -66,7 +76,7 @@ function Write-Sayi([string]$ad, [long]$deger) {
 # eldeki dosyayi bitirip duzgunce durur ve ozeti yine kaydeder.
 function Test-Durdur { return [bool]($CancelFile -and (Test-Path -LiteralPath $CancelFile)) }
 
-$Version = "1.6"
+$Version = "1.6.1"
 
 if (-not $GuiMode) {
     Write-Host ""
@@ -585,8 +595,13 @@ function Test-GeriDonusumVar {
     return $true
 }
 
+# Windows 260 karakter civarindaki ve daha uzun yollari kutuya koyamaz, sormadan KALICI siler.
+# Sinir klasor derinligine gore degistigi icin pay birakilir (248: Windows'un klasor yolu siniri).
+$kutuYolSiniri = 248
+
 # Dosyalari guvenli sekilde siler; gercekten silinebilenleri dondurur.
 function Remove-Guvenli($dosyalar) {
+    $uzunYollu = 0
     foreach ($f in $dosyalar) {
         if (Test-Durdur) { break }
         $boyut = $f.Length
@@ -594,27 +609,45 @@ function Remove-Guvenli($dosyalar) {
         if ($PreviewOnly) {
             [void]$islenmis.Add($f.FullName)
             $ok = $true
-        } elseif ($kutuVar) {
+        } elseif ($kutuVar -and $f.FullName.Length -lt $kutuYolSiniri) {
             $ok = [HeicDonustur.GeriDonusum]::Gonder($f.FullName) -and -not (Test-Path -LiteralPath $f.FullName)
             if (-not $ok) { Write-Log "HATA (silinemedi): $($f.Name)" Red }
         } else {
             if (-not (Test-Path -LiteralPath $binFolder)) { New-Item -ItemType Directory -Path $binFolder | Out-Null }
             $ok = Move-ToFolder -f $f -folder $binFolder
+            if ($ok -and $kutuVar) { $uzunYollu++ }
         }
         if ($ok) { $sayim.binbytes += $boyut; $f } else { $sayim.delfailed++ }
     }
+    if ($uzunYollu -gt 0) {
+        Write-Log "Not: Yolu cok uzun olan $uzunYollu dosya Geri Donusum Kutusu'na sigmadigi icin 'Silinecek_Dosyalar' klasorune tasindi." Yellow
+    }
+}
+
+# Hedef klasorde kullanilacak uzantisiz adi secer. Ayni klasorden gelen ayni adli dosyalar (foto ve
+# Live Photo videosu) hep ayni adi alir; baska bir fotografin adi ise alinmaz, yoksa video yanlis
+# fotografla eslesir.
+function Get-HedefKok([System.IO.FileInfo]$f, [string]$folder) {
+    $kok = [System.IO.Path]::GetFileNameWithoutExtension($f.Name)
+    $anahtar = "$folder|$($f.DirectoryName)|$kok"
+    $onceki = $null
+    if ($hedefKokleri.TryGetValue($anahtar, [ref]$onceki) -and -not (Test-Path -LiteralPath (Join-Path $folder ($onceki + $f.Extension)))) {
+        return $onceki
+    }
+    $uzantilar = @($f.Extension, ".jpg", ".jpeg", ".png", ".heic", ".mov")
+    $aday = $kok
+    $sayac = 1
+    while (@($uzantilar | Where-Object { Test-Path -LiteralPath (Join-Path $folder ($aday + $_)) }).Count -gt 0) {
+        $aday = "{0}_{1}" -f $kok, $sayac
+        $sayac++
+    }
+    $hedefKokleri[$anahtar] = $aday
+    return $aday
 }
 
 function Move-ToFolder([System.IO.FileInfo]$f, [string]$folder) {
     if ($PreviewOnly) { [void]$islenmis.Add($f.FullName); return $true }
-    $hedefAd = $f.Name
-    $hedefYol = Join-Path $folder $hedefAd
-    $sayac = 1
-    while (Test-Path -LiteralPath $hedefYol) {
-        $hedefAd = "{0}_{1}{2}" -f [System.IO.Path]::GetFileNameWithoutExtension($f.Name), $sayac, $f.Extension
-        $hedefYol = Join-Path $folder $hedefAd
-        $sayac++
-    }
+    $hedefYol = Join-Path $folder ((Get-HedefKok $f $folder) + $f.Extension)
     try {
         Move-Item -LiteralPath $f.FullName -Destination $hedefYol -ErrorAction Stop
         return $true
@@ -688,6 +721,7 @@ $silmeYeri = if ($kutuVar) { "Geri Donusum Kutusu'na gonderildi" } else { "'Sili
 # Onizlemede hicbir dosyaya dokunulmaz; "tasinmis/silinmis sayilan" dosyalar burada tutulur ki
 # sonraki adimlar onlari yeniden saymasin.
 $islenmis = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
+$hedefKokleri = New-Object 'System.Collections.Generic.Dictionary[string,string]' ([StringComparer]::OrdinalIgnoreCase)
 $sayim = @{ convert = 0; existing = 0; failed = 0; kept = 0; delheic = 0; delmov = 0; delaae = 0; delfailed = 0
             dupes = 0; live = 0; videos = 0; resdup = 0; rescandidates = 0; binbytes = [long]0 }
 
@@ -826,9 +860,10 @@ if ($tasiCift -and -not (Test-Durdur)) {
 
     $resimler = @(Get-FilesByExtension @(".jpg", ".jpeg", ".png", ".heic") @($duplicatesFolder, $resolutionDupFolder))
 
+    # 0 baytlik (bozuk) dosyalar birbirinin kopyasi sayilmaz.
     # Boyutu farkli iki dosyanin icerigi ayni olamaz; bu yuzden yalnizca boyutu baska bir
     # dosyayla ayni olanlarin hash'i hesaplanir (buyuk arsivlerde cok daha hizli).
-    $adaylar = @($resimler | Group-Object -Property Length | Where-Object { $_.Count -gt 1 } | ForEach-Object { $_.Group })
+    $adaylar = @($resimler | Where-Object { $_.Length -gt 0 } | Group-Object -Property Length | Where-Object { $_.Count -gt 1 } | ForEach-Object { $_.Group })
     $hashGruplari = @{}
     $sayac = 0
     foreach ($f in $adaylar) {

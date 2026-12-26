@@ -17,6 +17,22 @@ Describe "Get-ImgKey" {
     It "matches case-insensitively" {
         Get-ImgKey -FileName "img_0021.jpg" | Should Be "IMG_0021"
     }
+
+    It "keeps the time in Android names so photos of the same day are not candidates" {
+        Get-ImgKey -FileName "IMG_20230101_120000.jpg" | Should Be "IMG_20230101_120000"
+        Get-ImgKey -FileName "IMG_20230101_120001.jpg" | Should Be "IMG_20230101_120001"
+    }
+
+    It "keeps milliseconds and burst numbers in Android names" {
+        Get-ImgKey -FileName "IMG_20230101_120000_123.jpg" | Should Be "IMG_20230101_120000_123"
+        Get-ImgKey -FileName "IMG_20230101_120000_BURST2.jpg" | Should Be "IMG_20230101_120000_BURST2"
+    }
+
+    It "ignores copy suffixes" {
+        Get-ImgKey -FileName "IMG_0021_1.jpg" | Should Be "IMG_0021"
+        Get-ImgKey -FileName "IMG_20230101_120000_1.jpg" | Should Be "IMG_20230101_120000"
+        Get-ImgKey -FileName "IMG_20230101_120000 (1).jpg" | Should Be "IMG_20230101_120000"
+    }
 }
 
 Describe "Get-HammingDistance" {
@@ -151,6 +167,21 @@ Describe "Get-ImageFingerprint" {
         (Get-HammingDistance -A $fpBig.Hash -B $fpSmall.Hash) | Should BeLessThan 6
     }
 
+    It "marks a single-color image as flat and a detailed one as not flat" {
+        $flatPath = Join-Path $script:tempDir "flat.jpg"
+        $bmp = New-Object System.Drawing.Bitmap(64, 32)
+        $g = [System.Drawing.Graphics]::FromImage($bmp)
+        $g.Clear([System.Drawing.Color]::Navy)
+        $g.Dispose()
+        $bmp.Save($flatPath, [System.Drawing.Imaging.ImageFormat]::Jpeg)
+        $bmp.Dispose()
+        $detailPath = Join-Path $script:tempDir "detail.jpg"
+        New-TestJpeg -Path $detailPath -Width 64 -Height 32
+
+        (Get-ImageFingerprint -Path $flatPath).Flat | Should Be $true
+        (Get-ImageFingerprint -Path $detailPath).Flat | Should Be $false
+    }
+
     It "returns null for a corrupt or unreadable file instead of throwing" {
         $badPath = Join-Path $script:tempDir "corrupt.jpg"
         Set-Content -LiteralPath $badPath -Value "this is not a real jpeg" -Encoding Ascii
@@ -179,6 +210,16 @@ Describe "Resolve-DuplicateClusters" {
             (New-FakeFingerprint "a.jpg" ([uint64]0) 100 100 1000),
             (New-FakeFingerprint "b.jpg" ([uint64]::MaxValue) 200 200 2000)
         )
+        $clusters = Resolve-DuplicateClusters -Fingerprints $fps -Threshold 6
+        $clusters.Count | Should Be 0
+    }
+
+    It "never clusters flat images, whose hashes carry no information" {
+        $fps = @(
+            (New-FakeFingerprint "white.jpg" ([uint64]0) 100 100 1000),
+            (New-FakeFingerprint "navy.jpg" ([uint64]0) 200 200 2000)
+        )
+        foreach ($fp in $fps) { $fp | Add-Member -MemberType NoteProperty -Name Flat -Value $true }
         $clusters = Resolve-DuplicateClusters -Fingerprints $fps -Threshold 6
         $clusters.Count | Should Be 0
     }

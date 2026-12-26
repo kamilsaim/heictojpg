@@ -93,6 +93,7 @@ dosyasina kaydedilir.
 - Silme ve tasima islemlerinin tumu opsiyoneldir ve baslamadan once onay istenir.
 - Silinen dosyalar **Geri Donusum Kutusu**'na gider. USB bellek ve ag
   suruculerinde kutu olmadigi icin `Silinecek_Dosyalar` klasorune tasinir.
+  Yolu cok uzun olan dosyalar da (Windows bunlari kutuya koyamaz) ayni klasore gider.
 - Script surumu (`HEIC_Donustur.bat`) ayni islemleri siyah ekranda, sorular
   sorarak yapar.
 - HEIC cozucu olarak [Magick.NET](https://github.com/dlemstra/Magick.NET)
